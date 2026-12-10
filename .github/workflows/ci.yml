@@ -20,7 +20,8 @@ jobs:
       - run: ruff check .
       - run: pytest
       - name: Chaos-test the hardened example agent (must score 100)
-        run: chaosllm run "python examples/robust_agent.py" --expect "ANSWER: \w" --fail-under 100 -o chaos-report.html
+        run: |
+          chaosllm run "python examples/robust_agent.py" --expect "ANSWER: \w" --fail-under 100 -o chaos-report.html
       - uses: actions/upload-artifact@v4
         if: always()
         with:
