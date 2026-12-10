@@ -10,6 +10,7 @@ Find out how your app behaves when the AI API rate-limits you, goes down, hangs,
 ![Python](https://img.shields.io/badge/Python-3.10%2B-0b0b0c?logo=python&logoColor=C6F432)
 ![Scenarios](https://img.shields.io/badge/scenarios-16-C6F432?labelColor=0b0b0c)
 ![License](https://img.shields.io/badge/license-MIT-C6F432?labelColor=0b0b0c)
+[![PyPI](https://img.shields.io/pypi/v/chaosllm?color=C6F432&labelColor=0b0b0c)](https://pypi.org/project/chaosllm/)
 
 <img src="docs/report-before.png" alt="ChaosLLM report: a typical tutorial agent scores F" width="49%" />
 <img src="docs/report-after.png" alt="ChaosLLM report: the hardened agent scores A" width="49%" />
