@@ -34,6 +34,9 @@ exactly what to fix.
 I built it after my own project ([Ask India's Data](https://github.com/elijaharasavilli/Ask-Indias-Data)) kept
 breaking on free-tier 429s, retired models and dropped Gemini thought signatures.
 
+## Features
+See the [case studies](case-studies/): my own app (93.3 → 100), plus smolagents, shell_gpt and llm.
+
 ## Quick start
 
 ```bash
