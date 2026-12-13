@@ -1,0 +1,12 @@
+{
+  "name": "chaosllm-node-example",
+  "private": true,
+  "type": "module",
+  "description": "A hardened Node.js agent that scores 100 under ChaosLLM",
+  "scripts": {
+    "chaos": "npx chaosllm run \"node agent.mjs\" --expect \"ANSWER: \\w\" -t 40"
+  },
+  "dependencies": {
+    "openai": "^7.74.0"
+  }
+}

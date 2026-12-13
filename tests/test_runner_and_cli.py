@@ -122,7 +122,8 @@ def test_pytest_fixture(chaosllm):
 
 
 def test_scenario_resolution():
-    assert len(chaosllm.resolve("all")) == len(chaosllm.SCENARIOS) >= 16
+    assert len(chaosllm.resolve("all")) == 16  # the AI API scenarios; MCP ones are added when the app uses MCP
+    assert len(chaosllm.resolve("everything")) == len(chaosllm.SCENARIOS) == 24
     assert [s.name for s in chaosllm.resolve("hang, empty_reply")] == ["hang", "empty_reply"]
     assert len(chaosllm.resolve("quick")) == 6
     with pytest.raises(KeyError):

@@ -1,0 +1,136 @@
+name: "ChaosLLM"
+description: "Chaos-test your LLM app or AI agent in CI: inject rate limits, outages, hangs and broken answers, then fail the build if the resilience score is too low."
+author: "Elijah Arasavilli"
+branding:
+  icon: "zap"
+  color: "green"
+
+inputs:
+  command:
+    description: "How to start your app, e.g. python agent.py"
+    required: true
+  scenarios:
+    description: "all, quick, or a comma separated list (see chaosllm list)"
+    required: false
+    default: "all"
+  fail-under:
+    description: "Fail the job if the resilience score is below this (0 to 100)"
+    required: false
+    default: "0"
+  expect:
+    description: "Regex the app's output must contain for a run to count as recovered"
+    required: false
+    default: ""
+  timeout:
+    description: "Seconds before one run counts as hung"
+    required: false
+    default: "60"
+  python-version:
+    description: "Leave empty to use the Python already set up in your job (where your app's packages are). Set it only if your job has no Python yet."
+    required: false
+    default: ""
+  pr-comment:
+    description: "On pull requests, post the score as a comment (updated on each push, showing the change). Needs 'permissions: pull-requests: write'."
+    required: false
+    default: "true"
+  github-token:
+    description: "Token used for the pull request comment"
+    required: false
+    default: ${{ github.token }}
+  artifact-name:
+    description: "Name of the uploaded report. Change it if you use this Action more than once in a workflow or in a matrix."
+    required: false
+    default: "chaosllm-report"
+  chaosllm-version:
+    description: "Version of chaosllm to install (empty means the latest)"
+    required: false
+    default: ""
+  working-directory:
+    description: "Folder to run your app in"
+    required: false
+    default: "."
+  shell:
+    description: "Set to true if your command uses pipes, && or redirects"
+    required: false
+    default: "false"
+
+outputs:
+  score:
+    description: "Resilience score from 0 to 100"
+    value: ${{ steps.run.outputs.score }}
+  grade:
+    description: "Grade from A to F"
+    value: ${{ steps.run.outputs.grade }}
+
+runs:
+  using: "composite"
+  steps:
+    - if: inputs.python-version != ''
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install ChaosLLM
+      shell: bash
+      env:
+        CHAOS_VERSION: ${{ inputs.chaosllm-version }}
+      run: |
+        if [ -n "$CHAOS_VERSION" ]; then
+          python -m pip install "chaosllm==$CHAOS_VERSION"
+        else
+          python -m pip install chaosllm
+        fi
+
+    - name: Run chaos tests
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CHAOS_COMMAND: ${{ inputs.command }}
+        CHAOS_SCENARIOS: ${{ inputs.scenarios }}
+        CHAOS_FAIL_UNDER: ${{ inputs.fail-under }}
+        CHAOS_EXPECT: ${{ inputs.expect }}
+        CHAOS_TIMEOUT: ${{ inputs.timeout }}
+        CHAOS_SHELL: ${{ inputs.shell }}
+      run: |
+        # Inputs come in through env vars (never pasted into the script), so odd characters are safe.
+        args=(run "$CHAOS_COMMAND" -s "$CHAOS_SCENARIOS" -t "$CHAOS_TIMEOUT" --fail-under "$CHAOS_FAIL_UNDER"
+              -o chaos-report.html -o chaos-report.md -o chaos-report.json --badge chaos-badge.svg)
+        if [ -n "$CHAOS_EXPECT" ]; then args+=(--expect "$CHAOS_EXPECT"); fi
+        if [ "$CHAOS_SHELL" = "true" ]; then args+=(--shell); fi
+        set +e
+        python -m chaosllm "${args[@]}"
+        code=$?
+        set -e
+        if [ -f chaos-report.md ]; then cat chaos-report.md >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ -f chaos-report.json ]; then
+          python - >> "$GITHUB_OUTPUT" <<'PY'
+        import json
+        d = json.load(open("chaos-report.json"))
+        print(f"score={d['score']}")
+        print(f"grade={d['grade']}")
+        PY
+        fi
+        exit $code
+
+    - name: Comment the score on the pull request
+      if: always() && github.event_name == 'pull_request' && inputs.pr-comment == 'true'
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        if [ -f chaos-report.json ]; then python -m chaosllm pr-comment chaos-report.json; fi
+
+    - name: Upload report
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ inputs.working-directory }}/chaos-report.html
+          ${{ inputs.working-directory }}/chaos-report.md
+          ${{ inputs.working-directory }}/chaos-report.json
+          ${{ inputs.working-directory }}/chaos-badge.svg
+        if-no-files-found: ignore

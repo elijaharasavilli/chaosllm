@@ -4,11 +4,11 @@
 
 **Chaos testing for LLM apps and AI agents.**
 Find out how your app behaves when the AI API rate-limits you, goes down, hangs, or returns broken tool calls,
-*before* your users find out.
+and when its MCP tools fail, *before* your users find out.
 
 [![CI](https://github.com/elijaharasavilli/chaosllm/actions/workflows/ci.yml/badge.svg)](https://github.com/elijaharasavilli/chaosllm/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-0b0b0c?logo=python&logoColor=C6F432)
-![Scenarios](https://img.shields.io/badge/scenarios-16-C6F432?labelColor=0b0b0c)
+![Scenarios](https://img.shields.io/badge/scenarios-24-C6F432?labelColor=0b0b0c)
 ![License](https://img.shields.io/badge/license-MIT-C6F432?labelColor=0b0b0c)
 [![PyPI](https://img.shields.io/pypi/v/chaosllm?color=C6F432&labelColor=0b0b0c)](https://pypi.org/project/chaosllm/)
 
@@ -43,13 +43,22 @@ breaking on free-tier 429s, retired models and dropped Gemini thought signatures
 - **16 real failure scenarios**: 429 with Retry-After, 503, 500, latency, hangs, dropped connections, a retired
   model, cut-off tool JSON, a hallucinated tool, empty replies, empty `choices`, a cut stream, context overflow,
   quota exhausted, a full outage and a random mix
+- **8 MCP tool scenarios**: slow, failing, hung, huge, garbled, renamed tools and a crashing MCP server, scored
+  in the same run (`chaosllm mcp -- your-server`)
 - **A resilience score and a grade** for your app, with a fix tip for every failed scenario
 - **Extra checks**: does your app hammer the API, and does it respect Retry-After?
-- **No code changes**: your app only needs to read `OPENAI_BASE_URL`
+- **Works with OpenAI, Claude and Gemini**: OpenAI chat completions, the OpenAI Responses API, Azure OpenAI,
+  Claude's native Messages API and Gemini's native generateContent, each in its real wire format
+- **No code changes**: ChaosLLM points each official SDK at itself through the SDK's own base URL variable
 - **Free and offline by default**: a built-in fake LLM answers, so runs need no key and no internet
 - **Passthrough mode** for real APIs: OpenAI, Gemini, Groq, OpenRouter, Ollama, vLLM
 - **Reports** in the terminal, HTML, Markdown and JSON
-- **pytest plugin** and a **CI gate** (`--fail-under`)
+- **pytest plugin** and a **CI gate** (`--fail-under`), plus a **GitHub Action** and `chaosllm init` to set it up
+- **Wasted calls** in every report: how many calls got no usable answer, and how many extra calls your retries cost
+- **Score badge** for your README (`--badge`) and a **live dashboard** at `/_chaos` while the proxy runs
+- **`npx chaosllm`** for JavaScript and TypeScript projects (no Python knowledge needed), with a Node.js example
+  agent that scores 100; crashes are spotted in Python, Node.js and Go apps
+- **Pull request comments**: the Action posts the score on each PR and shows if it went up or down
 - **Case studies**: my own app (93.3 → 100), plus smolagents, shell_gpt and llm ([read them](case-studies/))
 
 ## Quick start
@@ -59,8 +68,8 @@ pip install chaosllm          # or: pip install -e .  from a clone
 chaosllm run "python my_agent.py" --expect "ANSWER: \w" -o report.html
 ```
 
-Your app only needs to read the standard `OPENAI_BASE_URL` environment variable (the official OpenAI SDK does
-this automatically). ChaosLLM sets it to its proxy for each run. If your app uses its own variable name:
+ChaosLLM sets each official SDK's base URL variable to its proxy for every run, so most apps need no changes
+(see [OpenAI, Claude, Gemini and Azure](#openai-claude-gemini-and-azure)). If your app uses its own variable name:
 
 ```bash
 chaosllm run "python app.py" --env MY_APP_BASE_URL={url}
@@ -73,7 +82,7 @@ No API key and no internet are needed: by default the proxy answers with a built
 tools and replies, so runs are **free, fast and repeatable**.
 
 ```text
-ChaosLLM 0.1.1  ·  16 scenarios  ·  mode mock  ·  timeout 60s each
+ChaosLLM 0.2.0  ·  16 scenarios (+ MCP ones if your app uses chaosllm mcp)  ·  mode mock  ·  timeout 60s each
 Target: python examples/tutorial_agent.py
 
 ✔ baseline: app works through the proxy
@@ -132,6 +141,8 @@ Run `chaosllm list` to see them in your terminal.
 | `full_outage` | 503 on every call | fail gracefully, with capped retries |
 | `chaos_monkey` | ~40% of calls randomly get 503 / 429 / drop | recover |
 
+The MCP tool scenarios are in [MCP tools](#mcp-tools) below.
+
 ## How scoring works
 
 Before the scenarios, a **baseline** run with no faults checks that your app works through the proxy at all.
@@ -163,7 +174,64 @@ Score = average points × 100. Grades: A ≥ 90, B ≥ 75, C ≥ 60, D ≥ 40, F
 
 Use `run: |` as shown: the `: ` inside `"ANSWER: \w"` would otherwise break the YAML.
 `--fail-under 90` makes the job fail if your resilience score drops below 90. This repository does exactly that
-with its own hardened example agent, on Linux and Windows.
+with its own hardened example agents, on Linux and Windows, Python 3.10 to 3.14.
+
+### The GitHub Action (easiest)
+
+```yaml
+- uses: actions/checkout@v4
+- uses: actions/setup-python@v5
+  with:
+    python-version: "3.12"
+- run: pip install -r requirements.txt   # your own app's dependencies
+- uses: elijaharasavilli/chaosllm@v0
+  with:
+    command: "python my_agent.py"
+    fail-under: "80"
+    expect: 'ANSWER: \w'
+```
+
+It installs ChaosLLM, runs all scenarios, writes the report into the job summary, uploads the HTML report and
+badge as a download, and fails the job if the score is under `fail-under`. Other inputs: `scenarios`, `timeout`,
+`python-version`, `chaosllm-version`, `working-directory`, `shell`, `artifact-name` (set a different one per
+matrix job). Outputs: `score` and `grade`.
+
+Don't want to write the YAML by hand? Run `chaosllm init --command "python my_agent.py"` in your project and it
+creates `.github/workflows/chaosllm.yml` for you.
+
+### Score badge
+
+```bash
+chaosllm run "python my_agent.py" --badge chaos-badge.svg      # a small SVG: chaos score | 93.3/100 (A)
+chaosllm run "python my_agent.py" --badge badge.json           # shields.io endpoint format
+```
+
+### Wasted calls
+
+Every report ends with a line like `Calls: 61 total, 23 wasted (no usable answer), 18 more than a healthy run needs`.
+Wasted calls are calls that got an error, a dropped connection, a hang, a cut stream or a broken answer. An app that retries
+forever against a dead API shows a big number here, so it is a quick way to spot retry storms.
+
+### From JavaScript or TypeScript
+
+```bash
+npx chaosllm run "node my-agent.js" --fail-under 80
+```
+
+The npm package is a small launcher. It finds Python (or `uvx` / `pipx`) and runs the real tool, so your app can
+be written in any language. [`examples/node`](examples/node) has a hardened Node.js agent that scores **100** with
+the official `openai` package, and a tutorial style one that scores **33.3 (F)** on the quick set. A Node.js stack
+trace or a Go panic counts as a crash, the same as a Python traceback.
+
+### Pull request comments
+
+On pull requests the Action posts the score as one comment and updates it on every push:
+
+> ### ChaosLLM resilience score: **93.3/100 (A)** ✅  ·  up 13.3 from 80 ⬆️
+
+Failed scenarios are listed with their fix. Give the workflow `permissions: pull-requests: write`
+(`chaosllm init` adds it). Without that permission, or on a pull request from a fork, it only prints a warning.
+Turn it off with `pr-comment: "false"`.
 
 ## Use it in pytest
 
@@ -178,6 +246,13 @@ def test_agent_survives_rate_limits(chaosllm):
     assert answer
     stats = proxy.stats()
     assert stats.retry_after_respected == stats.retry_after_given
+```
+
+For Claude and Gemini clients use `proxy.root_url`, because their SDKs add their own `/v1...` paths:
+
+```python
+anthropic.Anthropic(base_url=proxy.root_url, api_key="x")
+genai.Client(api_key="x", http_options=types.HttpOptions(base_url=proxy.root_url))
 ```
 
 Or score a Python function directly:
@@ -205,6 +280,84 @@ with ChaosProxy(faults) as proxy:
 Schedules: `Always`, `FirstN(n)`, `EveryOther`, `Calls(1, 4)`, `Probability(p, seed)`, `OnFirstModel`,
 `WithTools(...)`. Actions: `ErrorReply`, `Delay`, `Hang`, `Drop`, `TruncateStream`, `Mutate`.
 
+## OpenAI, Claude, Gemini and Azure
+
+ChaosLLM works out which API your app speaks from the URL each request uses, and answers in that API's own
+format: its JSON, its streaming events and its error bodies. Your app's own SDK sees exactly what the real API
+would send.
+
+| API | SDK | ChaosLLM sets | Example agent |
+|---|---|---|---|
+| OpenAI chat completions | `openai` | `OPENAI_BASE_URL` | [`robust_agent.py`](examples/robust_agent.py) |
+| OpenAI Responses | `openai` (`client.responses`) | `OPENAI_BASE_URL` | [`responses_agent.py`](examples/responses_agent.py) |
+| Azure OpenAI | `openai.AzureOpenAI` | `AZURE_OPENAI_ENDPOINT` | |
+| Claude (Messages API) | `anthropic` | `ANTHROPIC_BASE_URL` | [`claude_agent.py`](examples/claude_agent.py) |
+| Gemini (generateContent) | `google-genai` | `GOOGLE_GEMINI_BASE_URL` | [`gemini_agent.py`](examples/gemini_agent.py) |
+
+Anything else that speaks the OpenAI format (Groq, OpenRouter, Ollama, vLLM, LM Studio, Gemini's OpenAI
+endpoint) works through `OPENAI_BASE_URL`. In mock mode ChaosLLM also fills in fake API keys, so no real key is
+needed.
+
+The same 16 scenarios run on every API. Errors use each API's real wording and status codes:
+
+| Scenario | OpenAI and Azure | Claude | Gemini |
+|---|---|---|---|
+| Rate limit | 429 `rate_limit_exceeded` + `Retry-After` | 429 `rate_limit_error` + `retry-after` | 429 `RESOURCE_EXHAUSTED`, per minute quota, `RetryInfo` |
+| Overloaded | 503 | **529** `overloaded_error` | 503 `UNAVAILABLE` |
+| Model retired | 404 `model_not_found` | 404 `not_found_error` | 404 `NOT_FOUND` |
+| Context too long | 400 `context_length_exceeded` | 400 `prompt is too long` | 400 `INVALID_ARGUMENT` |
+| Quota used up | 429 `insufficient_quota` | 400 `credit balance is too low` | 429 `RESOURCE_EXHAUSTED`, per day quota, no `RetryInfo` |
+| Empty choices | `"choices": []` | `stop_reason: "refusal"`, no content | no candidates, `blockReason: SAFETY` |
+| Broken tool JSON | cut-off `arguments` | cut-off `input_json_delta` when streaming, empty `input` otherwise | `args` with the required fields missing |
+
+Where an API can't express a failure exactly (Gemini's tool arguments are always a JSON object), ChaosLLM sends
+the closest thing that API really sends, and the scenario still checks the same habit: validate tool arguments
+before you use them.
+
+What the example agents found: the tutorial Claude loop scores **33.3 (F)** and the tutorial Gemini loop
+scores **20 (F)**, partly because Google's SDK does not retry anything by default. The hardened versions score
+**100 (A)** on all 16 scenarios, and CI checks that on every push.
+
+## MCP tools
+
+AI agents also break when their tools break. ChaosLLM can sit in front of any **stdio MCP server** and fail its
+tool calls on purpose. Change the command your agent uses to start the server:
+
+```text
+python my_server.py      ->   chaosllm mcp -- python my_server.py
+npx some-mcp-server      ->   chaosllm mcp -- npx some-mcp-server
+```
+
+That's the only change. Outside a test it passes every message through untouched. Then run your agent as usual:
+
+```bash
+chaosllm run "python my_agent.py" --expect "ANSWER: \w"
+```
+
+When the baseline run shows MCP tool calls, ChaosLLM adds these 8 scenarios to the same run and the same score
+(`-s mcp` runs only them, `-s everything` runs all 24):
+
+| Scenario | What ChaosLLM does | Your app should |
+|---|---|---|
+| `mcp_slow_tool` | Every tool call answers 4 s late | recover |
+| `mcp_tool_error` | First 2 tool calls return `isError: true` | recover (check isError, retry or tell the model) |
+| `mcp_rpc_error` | First tool call fails with JSON-RPC error -32603 | recover |
+| `mcp_hang` | First tool call is never answered | recover (timeout, then retry) |
+| `mcp_huge_result` | First tool call returns about 1 MB of text | recover, and cut it before it reaches the model |
+| `mcp_garbled_result` | First 2 tool calls return cut-off JSON | recover |
+| `mcp_tools_changed` | Tools get renamed and `tools/list_changed` is sent | recover (re-list, retry with the new name) |
+| `mcp_server_crash` | The server dies on the first tool call | fail gracefully (or restart it) |
+
+Reports add a line like `MCP tool calls: 14 total, 8 wasted`. The example
+[`mcp_agent.py`](examples/mcp_agent.py) scores **100**; the tutorial style
+[`mcp_tutorial_agent.py`](examples/mcp_tutorial_agent.py) scores **12.5 (F)**: it crashes on 6 of the 8 and hangs
+on one.
+
+Good to know: the official MCP Python SDK starts servers with only a few environment variables (HOME, PATH...).
+So during a run ChaosLLM also writes a small session file to `~/.chaosllm/` that the MCP proxy reads, and it works
+no matter how your agent starts the server. Run one `chaosllm run` at a time on a machine when you test MCP.
+Only stdio servers are supported for now.
+
 ## Real APIs (passthrough mode)
 
 To test against a real model, healthy requests are forwarded and only the faults are injected. Your app's own API
@@ -216,13 +369,26 @@ chaosllm run "python app.py" --mode passthrough --upstream https://generativelan
 ```
 
 Any OpenAI-compatible API works: OpenAI, Gemini's OpenAI endpoint, Groq, OpenRouter, Ollama, vLLM, LM Studio.
+For the native APIs, give the API's root as the upstream:
+
+```bash
+chaosllm run "python claude_app.py" --mode passthrough --upstream https://api.anthropic.com
+chaosllm run "python gemini_app.py" --mode passthrough --upstream https://generativelanguage.googleapis.com
+chaosllm run "python azure_app.py" --mode passthrough --upstream https://YOUR-RESOURCE.openai.azure.com
+```
+
+Passthrough tests one API per run, because there is one upstream.
 
 ## Watch it live
 
 ```bash
-chaosllm serve --scenario rate_limit_burst --port 8900
+chaosllm serve --scenario rate_limit_burst --port 8900 --open
 # then point any app (even a JS or Go one) at http://127.0.0.1:8900/v1 and watch the requests stream in
 ```
+
+`--open` opens the **live dashboard** (`http://127.0.0.1:8900/_chaos`) in your browser. It shows requests, faults,
+wasted calls and a strip of the last 80 calls (green fine, red failed, blue still waiting). It works offline and
+only reads; it never changes your app.
 
 ## How it works
 
@@ -236,23 +402,27 @@ flowchart LR
   S --> R[Verdict + score + fix tips]
 ```
 
-- `proxy.py`: a small threaded HTTP server that speaks the OpenAI chat-completions format, including streaming
+- `proxy.py`: a small threaded HTTP server that answers like a real LLM API, including streaming
+- `formats.py`: OpenAI chat, OpenAI Responses, Azure OpenAI, Claude and Gemini. Each request is turned into one
+  internal shape so every scenario works on every API, then the answer is turned back into the API's own format
 - `faults.py`: schedules (*when*) and actions (*what*)
 - `scenarios.py`: 16 named, documented scenarios with a fix tip each
 - `runner.py`: runs your command once per scenario, kills it on timeout, and grades the result
 - `report.py`: terminal, Markdown, JSON and HTML reports
+- `badge.py`, `initcmd.py`, `dashboard.py`: the score badge, `chaosllm init` and the live dashboard page
+- `action.yml` and `npm/`: the GitHub Action and the `npx` launcher
+- `mcp_proxy.py`: the MCP stdio proxy (`chaosllm mcp`); `prcomment.py`: the pull request comment
 
 ## Roadmap
 
-- Anthropic Messages and native Gemini formats
-- A JavaScript wrapper (`npx chaosllm`)
+- MCP servers over HTTP (streamable HTTP), next to stdio
 - More case studies on popular open source agents, with fixes sent upstream
 
 ## Development
 
 ```bash
 pip install -e ".[dev]"
-pytest          # 46 tests
+pytest          # 113 tests
 ruff check .
 ```
 

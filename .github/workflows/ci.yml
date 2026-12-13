@@ -9,8 +9,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.10", "3.12"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
+    # Python 3.14 is new: if one of the AI SDKs has no wheel for it yet, that must not hide real failures
+    continue-on-error: ${{ matrix.python == '3.14' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,11 +21,25 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest
-      - name: Chaos-test the hardened example agent (must score 100)
+      - name: Chaos-test the hardened example agents (each must score 100)
         run: |
           chaosllm run "python examples/robust_agent.py" --expect "ANSWER: \w" --fail-under 100 -o chaos-report.html
+          chaosllm run "python examples/responses_agent.py" --expect "ANSWER: \w" --fail-under 100 -t 40
+          chaosllm run "python examples/claude_agent.py" --expect "ANSWER: \w" --fail-under 100 -t 40
+          chaosllm run "python examples/gemini_agent.py" --expect "ANSWER: \w" --fail-under 100 -t 40
+      - name: Chaos-test the MCP agent (AI scenarios, then the 8 MCP ones are added on their own)
+        run: |
+          chaosllm run "python examples/mcp_agent.py" --expect "ANSWER: \w" --fail-under 100 -t 40
+      - name: Chaos-test the Node.js agent through npx
+        working-directory: examples/node
+        run: |
+          npm ci --no-audit --no-fund
+          node ../../npm/bin/chaosllm.js run "node agent.mjs" --expect "ANSWER: \w" --fail-under 100 -t 40
+      - name: The npx wrapper starts the Python tool
+        run: node npm/bin/chaosllm.js --version
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: chaos-report-${{ matrix.os }}-${{ matrix.python }}
           path: chaos-report.html
+          if-no-files-found: ignore

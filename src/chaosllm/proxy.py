@@ -17,8 +17,10 @@ from typing import Any
 
 import httpx
 
+from . import formats as fmts
 from . import mock
 from ._version import __version__
+from .dashboard import PAGE as DASHBOARD_PAGE
 from .faults import Ctx, Delay, Drop, ErrorReply, Fault, Hang, Mutate, TruncateStream
 
 
@@ -32,6 +34,9 @@ class RequestRecord:
     fault: str | None  # e.g. "rate_limit (429)"; None when healthy
     outcome: str  # "200", "429", "hang", "drop", "truncated"...
     retry_after: float | None = None
+    api: str = "openai"  # which API format the app used: openai, responses, azure, anthropic, gemini
+    bytes_in: int = 0  # size of the request body the app sent
+    broken: bool = False  # answered 200 but with a broken body on purpose (empty reply, bad tool JSON...)
 
 
 @dataclass
@@ -43,6 +48,9 @@ class Stats:
     retry_after_respected: int
     max_requests_per_second: int
     outcomes: dict[str, int] = field(default_factory=dict)
+    apis: dict[str, int] = field(default_factory=dict)
+    max_request_bytes: int = 0
+    wasted_calls: int = 0  # calls with no usable answer: errors, drops, hangs, cut streams, broken bodies
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -93,6 +101,16 @@ class ChaosProxy:
         """Base URL for OpenAI-compatible clients (ends with /v1)."""
         return f"http://{self.host}:{self.port}/v1"
 
+    @property
+    def dashboard_url(self) -> str:
+        """Open this in a browser to watch requests live."""
+        return f"http://{self.host}:{self.port}/_chaos"
+
+    @property
+    def root_url(self) -> str:
+        """Base URL for the Claude, Gemini and Azure SDKs, which add their own /v1... paths."""
+        return f"http://{self.host}:{self.port}"
+
     def start(self) -> ChaosProxy:
         if self._server:
             return self
@@ -128,14 +146,15 @@ class ChaosProxy:
     def _now(self) -> float:
         return round(time.monotonic() - self._t0, 4)
 
-    def _next_ctx(self, body: dict[str, Any]) -> Ctx:
+    def _next_ctx(self, body: dict[str, Any], stream: bool | None = None) -> Ctx:
+        """Number the request. `body` is always in OpenAI chat shape (see formats.py)."""
         with self._lock:
             self._count += 1
             model = str(body.get("model") or "")
             if self._first_model is None:
                 self._first_model = model
-            return Ctx(n=self._count, model=model, body=body, stream=bool(body.get("stream")),
-                       first_model=self._first_model)
+            return Ctx(n=self._count, model=model, body=body,
+                       stream=bool(body.get("stream")) if stream is None else stream, first_model=self._first_model)
 
     def _record(self, rec: RequestRecord) -> None:
         with self._lock:
@@ -145,8 +164,10 @@ class ChaosProxy:
         with self._lock:
             recs = list(self.records)
         outcomes: dict[str, int] = {}
+        apis: dict[str, int] = {}
         for r in recs:
             outcomes[r.outcome] = outcomes.get(r.outcome, 0) + 1
+            apis[r.api] = apis.get(r.api, 0) + 1
         given = respected = 0
         by_start = sorted(recs, key=lambda r: r.started)
         for i, r in enumerate(by_start):
@@ -176,6 +197,9 @@ class ChaosProxy:
             retry_after_respected=respected,
             max_requests_per_second=burst,
             outcomes=outcomes,
+            apis=apis,
+            wasted_calls=sum(1 for r in recs if r.outcome != "200" or r.broken),
+            max_request_bytes=max((r.bytes_in for r in recs), default=0),
         )
 
     # ------------------------------------------------------------------ fault selection
@@ -212,7 +236,8 @@ class ChaosProxy:
         return resp.status_code, data, resp.content
 
 
-_FORWARD = ("authorization", "api-key", "openai-organization", "openai-project", "x-goog-api-key")
+_FORWARD = ("authorization", "api-key", "x-api-key", "openai-organization", "openai-project", "x-goog-api-key",
+            "x-goog-api-client")
 
 
 def _forward_headers(handler: BaseHTTPRequestHandler) -> dict[str, str]:
@@ -222,6 +247,18 @@ def _forward_headers(handler: BaseHTTPRequestHandler) -> dict[str, str]:
         if lk in _FORWARD or lk.startswith("anthropic-"):
             out[k] = v
     return out
+
+
+@dataclass
+class _Request:
+    """One faked API call: its format, where it went, its native body, and its chat-shaped context."""
+
+    fmt: fmts.Format
+    path: str
+    query: str
+    body: dict[str, Any]
+    ctx: Ctx
+    rec: RequestRecord
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -251,11 +288,6 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
 
-    def _sse(self, obj: Any) -> None:
-        data = obj if isinstance(obj, str) else json.dumps(obj)
-        self.wfile.write(f"data: {data}\n\n".encode())
-        self.wfile.flush()
-
     def _drop(self) -> None:
         self.close_connection = True
         try:
@@ -270,6 +302,22 @@ class _Handler(BaseHTTPRequestHandler):
     # -------------------------------------------------------------- routes
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?")[0].rstrip("/")
+        if path == "/_chaos":
+            raw = DASHBOARD_PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        if path == "/_chaos/state":
+            proxy = self.proxy
+            with proxy._lock:
+                recs = [asdict(r) for r in proxy.records[-200:]]
+            self._send_json(200, {"mode": proxy.mode, "upstream": proxy.upstream, "uptime": proxy._now(),
+                                  "faults": [f.describe() for f in proxy.faults],
+                                  "stats": proxy.stats().to_dict(), "records": recs})
+            return
         if path.endswith("/models"):
             if self.proxy.mode == "passthrough":
                 try:
@@ -287,22 +335,29 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": {"message": f"unknown path {self.path}", "type": "not_found"}})
 
     def do_POST(self) -> None:  # noqa: N802
-        path = self.path.split("?")[0].rstrip("/")
-        if not path.endswith("/chat/completions"):
-            self._send_json(404, {"error": {"message": f"ChaosLLM only fakes /chat/completions, not {path}",
-                                            "type": "not_found"}})
+        path, _, query = self.path.partition("?")
+        path = path.rstrip("/")
+        fmt = fmts.detect(path)
+        if fmt is None:
+            self._send_json(404, {"error": {"message": f"ChaosLLM does not fake {path}. It speaks OpenAI chat "
+                                            "completions, OpenAI Responses, Azure OpenAI, Claude Messages and "
+                                            "Gemini generateContent.", "type": "not_found"}})
             return
         body = self._read_json_body()
         if body is None:
             return
         proxy = self.proxy
-        ctx = proxy._next_ctx(body)
+        stream = fmt.is_stream(body, path, query)
+        chat_body = fmt.to_chat(body, path, query)
+        ctx = proxy._next_ctx(chat_body, stream)
         delay, action, labels = proxy.plan(ctx)
         # Record right away, so a request that is still hanging is already counted.
         rec = RequestRecord(n=ctx.n, started=proxy._now(), finished=proxy._now(), model=ctx.model,
-                            stream=ctx.stream, fault=", ".join(labels) or None, outcome="in_progress")
+                            stream=ctx.stream, fault=", ".join(labels) or None, outcome="in_progress", api=fmt.name,
+                            broken=isinstance(action, Mutate), bytes_in=int(self.headers.get("Content-Length") or 0))
         proxy._record(rec)
-        outcome, retry_after = self._serve(ctx, body, delay, action, rec)
+        req = _Request(fmt, path, query, body, ctx, rec)
+        outcome, retry_after = self._serve(req, delay, action, rec)
         with proxy._lock:
             rec.outcome, rec.retry_after, rec.finished = outcome, retry_after, proxy._now()
 
@@ -320,8 +375,7 @@ class _Handler(BaseHTTPRequestHandler):
                                         "type": "invalid_request_error"}})
         return None
 
-    def _serve(self, ctx: Ctx, body: dict[str, Any], delay: float, action: Any,
-               rec: RequestRecord) -> tuple[str, float | None]:
+    def _serve(self, req: _Request, delay: float, action: Any, rec: RequestRecord) -> tuple[str, float | None]:
         """Apply the planned delay and fault, answer the request, return (outcome, retry_after)."""
         outcome = "200"
         retry_after = None
@@ -329,18 +383,22 @@ class _Handler(BaseHTTPRequestHandler):
             if delay:
                 self._sleep(delay)
             if isinstance(action, ErrorReply):
-                outcome = str(action.status)
+                status, payload, headers = req.fmt.error(action, req.ctx.model)
+                outcome = str(status)
                 retry_after = action.retry_after
-                self._send_json(action.status, action.body(), action.headers())
+                self._mark(req, outcome, retry_after)
+                self._send_json(status, payload, headers)
             elif isinstance(action, Hang):
                 outcome = rec.outcome = "hang"
                 self._sleep(action.seconds)
+                self._mark(req, outcome)
                 self._drop()
             elif isinstance(action, Drop):
                 outcome = "drop"
+                self._mark(req, outcome)
                 self._drop()
             else:
-                outcome = self._answer(ctx, body, action)
+                outcome = self._answer(req, action)
         except (BrokenPipeError, ConnectionResetError):
             outcome = outcome if outcome != "200" else "client_closed"
         except httpx.HTTPError as e:
@@ -356,44 +414,62 @@ class _Handler(BaseHTTPRequestHandler):
         while time.monotonic() < end and not self.proxy._stopping.is_set():
             time.sleep(min(0.05, max(0.0, end - time.monotonic())))
 
-    def _answer(self, ctx: Ctx, body: dict[str, Any], action: Any) -> str:
+    def _mark(self, req: _Request, outcome: str, retry_after: float | None = None) -> None:
+        """Record the outcome before the last byte goes out, so stats() right after a reply already sees it."""
+        with self.proxy._lock:
+            req.rec.outcome, req.rec.finished = outcome, self.proxy._now()
+            if retry_after is not None:
+                req.rec.retry_after = retry_after
+
+    def _answer(self, req: _Request, action: Any) -> str:
+        proxy, fmt = self.proxy, req.fmt
         headers = _forward_headers(self)
         mutate = action if isinstance(action, Mutate) else None
         truncate = action if isinstance(action, TruncateStream) else None
+        stream = req.ctx.stream
 
-        # Streaming straight through to a real API (no mutation needed): pipe the bytes.
-        if ctx.stream and self.proxy.mode == "passthrough" and not mutate:
-            return self._pipe_stream(body, headers, truncate)
-
-        fetch = dict(body)
-        if ctx.stream:
-            fetch["stream"] = False
-            fetch.pop("stream_options", None)
-        status, data, raw = self.proxy.healthy(fetch, headers)
-        if status != 200 or data is None:
-            self._send_json(status, raw)
-            return str(status)
+        if proxy.mode == "passthrough":
+            url = fmt.upstream_url(proxy.upstream, req.path, req.query, stream and not mutate)
+            if stream and not mutate:  # stream straight through from the real API, cutting it if asked
+                return self._pipe_stream(url, req.body, headers, truncate)
+            resp = httpx.post(url, json=fmt.non_stream_body(req.body), headers=headers,
+                              timeout=proxy.upstream_timeout)
+            try:
+                native = resp.json()
+            except ValueError:
+                native = None
+            if resp.status_code != 200 or not isinstance(native, dict):
+                self._mark(req, str(resp.status_code))
+                self._send_json(resp.status_code, resp.content)
+                return str(resp.status_code)
+            if not mutate and not stream:
+                self._mark(req, "200")
+                self._send_json(200, resp.content)
+                return "200"
+            chat = fmt.chat_from_native(native)
+        else:
+            chat = mock.complete(req.ctx.body, proxy.mock_answer)
         if mutate:
-            data = mutate.fn(data, body)
-        if not ctx.stream:
-            self._send_json(200, data)
+            chat = mutate.fn(chat, req.ctx.body)
+        if not stream:
+            self._mark(req, "200")
+            self._send_json(200, fmt.from_chat(chat, req.body))
             return "200"
-        chunks = mock.to_stream_chunks(data)
         self._start_sse()
-        for i, ch in enumerate(chunks):
+        events = fmt.stream_events(chat, req.body)
+        for i, event in enumerate(events):
             if truncate and i >= truncate.after_chunks:
+                self._mark(req, "truncated")
                 self._drop()
                 return "truncated"
-            self._sse(ch)
-        if (body.get("stream_options") or {}).get("include_usage") and data.get("usage"):
-            self._sse({"id": data.get("id"), "object": "chat.completion.chunk", "created": data.get("created"),
-                       "model": data.get("model"), "choices": [], "usage": data["usage"]})
-        self._sse("[DONE]")
+            if i == len(events) - 1:
+                self._mark(req, "200")
+            self.wfile.write(event)
+            self.wfile.flush()
         return "200"
 
-    def _pipe_stream(self, body: dict[str, Any], headers: dict[str, str], truncate: Any) -> str:
-        with httpx.stream("POST", f"{self.proxy.upstream}/chat/completions", json=body, headers=headers,
-                          timeout=self.proxy.upstream_timeout) as r:
+    def _pipe_stream(self, url: str, body: dict[str, Any], headers: dict[str, str], truncate: Any) -> str:
+        with httpx.stream("POST", url, json=body, headers=headers, timeout=self.proxy.upstream_timeout) as r:
             if r.status_code != 200:
                 self._send_json(r.status_code, r.read())
                 return str(r.status_code)

@@ -7,7 +7,9 @@ import sys
 import time
 
 from . import __version__
+from . import badge as B
 from . import report as R
+from .initcmd import init as init_workflow
 from .proxy import ChaosProxy
 from .runner import ScenarioResult, run_command
 from .scenarios import QUICK_SET, SCENARIOS, Options, resolve
@@ -35,7 +37,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         print("error: --mode passthrough needs --upstream (e.g. https://api.openai.com/v1)", file=sys.stderr)
         return 2
     color = R._color_ok()
-    print(R._c(f"ChaosLLM {__version__}", "1", color) + f"  ·  {len(picked)} scenarios  ·  mode {a.mode}"
+    plus = " (+ MCP ones if your app uses chaosllm mcp)" if a.scenarios in ("all", "quick") else ""
+    print(R._c(f"ChaosLLM {__version__}", "1", color) + f"  ·  {len(picked)} scenarios{plus}  ·  mode {a.mode}"
           f"  ·  timeout {a.timeout:g}s each")
     print(f"Target: {a.command}\n")
 
@@ -58,7 +61,9 @@ def cmd_run(a: argparse.Namespace) -> int:
         print(R.line(res, color))
 
     try:
-        rep = run_command(a.command, [s.name for s in picked], mode=a.mode, upstream=a.upstream,
+        # Keywords stay keywords, so 'all' and 'quick' can add the MCP scenarios when the app uses MCP.
+        which = a.scenarios if a.scenarios in ("all", "quick", "mcp", "everything") else [s.name for s in picked]
+        rep = run_command(a.command, which, mode=a.mode, upstream=a.upstream,
                           timeout=a.timeout, env=a.env, expect_output=a.expect, options=_options(a),
                           cwd=a.cwd, skip_baseline=a.no_baseline, on_progress=progress, shell=a.shell)
     except ValueError as e:
@@ -80,16 +85,55 @@ def cmd_run(a: argparse.Namespace) -> int:
             print(f"report written: {path}")
         except (OSError, ValueError) as e:
             print(f"could not write report {path}: {e}", file=sys.stderr)
+    for path in a.badge or []:
+        try:
+            B.write(rep, path)
+            print(f"badge written: {path}")
+        except (OSError, ValueError) as e:
+            print(f"could not write badge {path}: {e}", file=sys.stderr)
     if rep.aborted:
         return 2
     return 1 if rep.score < a.fail_under else 0
 
 
+def cmd_init(a: argparse.Namespace) -> int:
+    try:
+        files = init_workflow(a.command, a.fail_under, a.expect, a.dir, a.force)
+    except (FileExistsError, ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    for f in files:
+        print(f"created {f}")
+    print("\nNext: commit it and push. Every push will now be chaos-tested.\n"
+          "To check by hand first, run:\n"
+          f'  chaosllm run "{a.command}" --fail-under {a.fail_under:g}')
+    return 0
+
+
 def cmd_list(a: argparse.Namespace) -> int:
-    print(f"{len(SCENARIOS)} scenarios  (quick set: {', '.join(QUICK_SET)})\n")
-    for s in SCENARIOS.values():
+    llm = [s for s in SCENARIOS.values() if s.layer == "llm"]
+    mcp = [s for s in SCENARIOS.values() if s.layer == "mcp"]
+    print(f"{len(llm)} AI API scenarios  (quick set: {', '.join(QUICK_SET)})\n")
+    for s in llm:
+        print(f"{s.name:<22} expect {s.expect:<9} {s.what}")
+    print(f"\n{len(mcp)} MCP tool scenarios  (added automatically when your app uses 'chaosllm mcp'; "
+          "or -s mcp)\n")
+    for s in mcp:
         print(f"{s.name:<22} expect {s.expect:<9} {s.what}")
     return 0
+
+
+def cmd_pr_comment(a: argparse.Namespace) -> int:
+    from .prcomment import main as pr_main
+    return pr_main(a.report)
+
+
+def cmd_mcp(a: argparse.Namespace) -> int:
+    from .mcp_proxy import main as mcp_main
+    server = list(a.server)
+    if server and server[0] == "--":
+        server = server[1:]
+    return mcp_main(server, a.scenario)
 
 
 def cmd_serve(a: argparse.Namespace) -> int:
@@ -106,9 +150,17 @@ def cmd_serve(a: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"ChaosLLM proxy on {proxy.url}  (mode {a.mode}; Ctrl+C to stop)")
+    print(f"Live dashboard:      {proxy.dashboard_url}")
+    if a.open:
+        import webbrowser
+        webbrowser.open(proxy.dashboard_url)
     for f in faults:
         print(f"  fault: {f.describe()}")
-    print(f"\nSet OPENAI_BASE_URL={proxy.url} in your app, then use it normally.\n")
+    print("\nPoint your app at it, then use it normally:")
+    print(f"  OpenAI / Responses:  OPENAI_BASE_URL={proxy.url}")
+    print(f"  Claude:              ANTHROPIC_BASE_URL={proxy.root_url}")
+    print(f"  Gemini:              GOOGLE_GEMINI_BASE_URL={proxy.root_url}")
+    print(f"  Azure OpenAI:        AZURE_OPENAI_ENDPOINT={proxy.root_url}\n")
     seen = 0
     try:
         while True:
@@ -116,7 +168,7 @@ def cmd_serve(a: argparse.Namespace) -> int:
             recs = list(proxy.records)
             for r in recs[seen:]:
                 tag = f"  ← {r.fault}" if r.fault else ""
-                print(f"#{r.n:<3} {r.model or '-':<28} {r.outcome:<10} {r.finished - r.started:6.2f}s{tag}")
+                print(f"#{r.n:<3} {r.api:<9} {r.model or '-':<26} {r.outcome:<10} {r.finished - r.started:6.2f}s{tag}")
             seen = len(recs)
     except KeyboardInterrupt:
         st = proxy.stats()
@@ -142,13 +194,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("run", help="run your app under each scenario and score it")
     r.add_argument("command", help='how to start your app, e.g. "python agent.py"')
-    r.add_argument("-s", "--scenarios", default="all", help="all | quick | comma list (see 'chaosllm list')")
+    r.add_argument("-s", "--scenarios", default="all", help="all | quick | mcp | everything | comma list (see 'chaosllm list')")
     r.add_argument("-t", "--timeout", type=float, default=60.0, help="seconds before a run counts as hung")
     r.add_argument("-e", "--env", action="append", default=[],
                    help="extra env var for your app; {url} becomes the proxy URL, e.g. -e MY_BASE_URL={url}")
     r.add_argument("--expect", help="regex the app's stdout must contain for a run to count as recovered")
     r.add_argument("-o", "--report", action="append", help="write report (.html, .md or .json); repeatable")
     r.add_argument("--fail-under", type=float, default=0.0, help="exit 1 if the score is below this (for CI)")
+    r.add_argument("--badge", action="append",
+                   help="write a score badge (.svg, or .json for shields.io); repeatable")
     r.add_argument("--cwd", help="working directory for the app")
     r.add_argument("--no-baseline", action="store_true", help="skip the no-chaos sanity run")
     r.add_argument("--shell", action="store_true",
@@ -156,12 +210,32 @@ def build_parser() -> argparse.ArgumentParser:
     common(r)
     r.set_defaults(fn=cmd_run)
 
+    ini = sub.add_parser("init", help="add a GitHub workflow that chaos-tests your app on every push")
+    ini.add_argument("--command", default="python agent.py", help='how to start your app, e.g. "python agent.py"')
+    ini.add_argument("--fail-under", type=float, default=70.0, help="fail the build below this score")
+    ini.add_argument("--expect", default="", help="regex the app's output must contain")
+    ini.add_argument("--dir", default=".", help="project folder (default: current folder)")
+    ini.add_argument("--force", action="store_true", help="overwrite an existing workflow")
+    ini.set_defaults(fn=cmd_init)
+
+    mc = sub.add_parser("mcp", help="wrap an MCP server so ChaosLLM can break its tool calls",
+                        description="Start your MCP server through ChaosLLM: chaosllm mcp -- python my_server.py. "
+                                    "It passes everything through until 'chaosllm run' turns on an MCP scenario.")
+    mc.add_argument("--scenario", help="force one MCP scenario by hand (normally set by 'chaosllm run')")
+    mc.add_argument("server", nargs=argparse.REMAINDER, help="your MCP server command, after --")
+    mc.set_defaults(fn=cmd_mcp)
+
+    pc = sub.add_parser("pr-comment", help="post the score on the GitHub pull request (used by the Action)")
+    pc.add_argument("report", help="the JSON report from 'chaosllm run -o chaos-report.json'")
+    pc.set_defaults(fn=cmd_pr_comment)
+
     ls = sub.add_parser("list", help="show all scenarios")
     ls.set_defaults(fn=cmd_list)
 
     sv = sub.add_parser("serve", help="run the chaos proxy by hand and watch requests live")
     sv.add_argument("-s", "--scenario", default="rate_limit_burst", help="scenario name(s), comma separated")
     sv.add_argument("-p", "--port", type=int, default=8900)
+    sv.add_argument("--open", action="store_true", help="open the live dashboard in your browser")
     common(sv)
     sv.set_defaults(fn=cmd_serve)
     return p

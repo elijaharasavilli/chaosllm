@@ -9,14 +9,17 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .mcp_proxy import clear_session, write_session
+from .mcp_proxy import read_log as read_mcp_log
 from .proxy import ChaosProxy, Stats
-from .scenarios import GRACEFUL, RECOVER, Options, Scenario, resolve
+from .scenarios import GRACEFUL, MCP_QUICK_SET, MCP_SET, RECOVER, Options, Scenario, resolve
 
 # Verdicts, best to worst
 RECOVERED = "RECOVERED"  # finished the task despite the fault
@@ -27,6 +30,13 @@ HUNG = "HUNG"  # had to be killed by ChaosLLM's timeout
 NOT_TRIGGERED = "NOT_TRIGGERED"  # the fault never fired (e.g. stream fault but app doesn't stream)
 
 TRACEBACK = "Traceback (most recent call last)"
+_NODE_STACK = re.compile(r"^\s+at .+:\d+:\d+\)?\s*$", re.M)  # "    at run (file:///app/agent.mjs:12:9)"
+_GO_PANIC = re.compile(r"^panic: .*\n(.*\n)*?goroutine \d+", re.M)
+
+
+def looks_crashed(text: str) -> bool:
+    """An unhandled error: a Python traceback, a Node.js stack trace or a Go panic."""
+    return TRACEBACK in text or bool(_NODE_STACK.search(text)) or bool(_GO_PANIC.search(text))
 
 
 @dataclass
@@ -69,6 +79,16 @@ class Report:
     aborted: str = ""
 
     @property
+    def apis(self) -> list[str]:
+        """Labels of the API formats the app used, e.g. ["Claude (Anthropic Messages)"]."""
+        from .formats import BY_NAME
+        seen: dict[str, None] = {}
+        for r in ([self.baseline] if self.baseline else []) + self.results:
+            for name in (r.stats.get("apis") or {}):
+                seen[name] = None
+        return [BY_NAME[n].label if n in BY_NAME else n for n in seen]
+
+    @property
     def counted(self) -> list[ScenarioResult]:
         return [r for r in self.results if r.counted]
 
@@ -90,9 +110,36 @@ class Report:
     def passed(self) -> int:
         return sum(1 for r in self.counted if r.passed)
 
+    @property
+    def total_calls(self) -> int:
+        return sum(r.stats.get("requests", 0) for r in self.results)
+
+    @property
+    def wasted_calls(self) -> int:
+        """Calls that got no usable answer (errors, drops, hangs, cut streams). On a paid API
+        a retry loop that keeps hitting a dead endpoint burns time and sometimes money."""
+        return sum(r.stats.get("wasted_calls", 0) for r in self.results)
+
+    @property
+    def extra_calls(self) -> int:
+        """Calls above what a healthy run needs (the baseline), summed over all scenarios."""
+        base = self.baseline.stats.get("requests", 0) if self.baseline else 0
+        return sum(max(0, r.stats.get("requests", 0) - base) for r in self.results)
+
+    @property
+    def tool_calls(self) -> int:
+        """MCP tool calls made through `chaosllm mcp`, summed over all scenarios."""
+        return sum((r.stats.get("mcp") or {}).get("tool_calls", 0) for r in self.results)
+
+    @property
+    def tool_wasted(self) -> int:
+        return sum((r.stats.get("mcp") or {}).get("wasted", 0) for r in self.results)
+
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
-        d.update(score=self.score, grade=self.grade, passed=self.passed, counted=len(self.counted))
+        d.update(score=self.score, grade=self.grade, passed=self.passed, counted=len(self.counted), apis=self.apis,
+                 total_calls=self.total_calls, wasted_calls=self.wasted_calls, extra_calls=self.extra_calls,
+                 tool_calls=self.tool_calls, tool_wasted=self.tool_wasted)
         return d
 
 
@@ -113,7 +160,7 @@ class Outcome:
 
 
 def grade(scenario: Scenario | None, outcome: Outcome, stats: Stats, expect_output: str | None,
-          seconds: float) -> ScenarioResult:
+          seconds: float, mcp: dict[str, Any] | None = None) -> ScenarioResult:
     expect = scenario.expect if scenario else RECOVER
     checks: list[Check] = []
     if not outcome.finished:
@@ -128,13 +175,23 @@ def grade(scenario: Scenario | None, outcome: Outcome, stats: Stats, expect_outp
     else:
         verdict = GRACEFUL_FAIL
 
-    if scenario is not None and stats.faults_injected == 0 and verdict != HUNG:
+    is_mcp = scenario is not None and scenario.layer == "mcp"
+    fired = (mcp or {}).get("faults_injected", 0) if is_mcp else stats.faults_injected
+    if scenario is not None and fired == 0 and verdict != HUNG:
         verdict = NOT_TRIGGERED
 
     if scenario is not None and scenario.max_requests is not None:
         ok = stats.requests <= scenario.max_requests
         checks.append(Check("no hammering", ok,
                             f"{stats.requests} requests (limit {scenario.max_requests})"))
+    if scenario is not None and scenario.max_tool_calls is not None and mcp:
+        n = mcp.get("tool_calls", 0)
+        checks.append(Check("no hammering the tool", n <= scenario.max_tool_calls,
+                            f"{n} tool calls (limit {scenario.max_tool_calls})"))
+    if scenario is not None and scenario.max_request_bytes is not None and verdict != NOT_TRIGGERED:
+        big = stats.max_request_bytes
+        checks.append(Check("cuts huge tool results", big <= scenario.max_request_bytes,
+                            f"largest request to the model was {big:,} bytes (limit {scenario.max_request_bytes:,})"))
     if scenario is not None and scenario.check_retry_after and stats.retry_after_given:
         ok = stats.retry_after_respected == stats.retry_after_given
         checks.append(Check("respects Retry-After", ok,
@@ -152,11 +209,14 @@ def grade(scenario: Scenario | None, outcome: Outcome, stats: Stats, expect_outp
         points = round(points / 2, 2)
     passed = verdict != NOT_TRIGGERED and points == 1.0
 
+    stats_d = stats.to_dict()
+    if mcp is not None and (mcp.get("tool_calls") or is_mcp):
+        stats_d["mcp"] = mcp
     return ScenarioResult(
         name=scenario.name if scenario else "baseline",
         title=scenario.title if scenario else "Baseline (no chaos)",
         expect=expect, verdict=verdict, passed=passed, points=points, seconds=round(seconds, 2),
-        exit_code=outcome.exit_code, stats=stats.to_dict(), checks=checks,
+        exit_code=outcome.exit_code, stats=stats_d, checks=checks,
         fix=scenario.fix if scenario else "Make the app work without ChaosLLM first.",
         what=scenario.what if scenario else "No faults: checks that the app works through the proxy at all.",
         stdout_tail=_tail(outcome.stdout), stderr_tail=_tail(outcome.stderr), error=outcome.error,
@@ -231,26 +291,41 @@ def run_process(cmd: str, env: dict[str, str], timeout: float, cwd: str | None =
             out, err = "", ""
         return Outcome(finished=False, success=False, crashed=False, exit_code=None, stdout=out or "",
                        stderr=err or "", error=f"killed after {timeout:g}s timeout")
-    crashed = p.returncode != 0 and (TRACEBACK in (err or "") or TRACEBACK in (out or ""))
+    crashed = p.returncode != 0 and (looks_crashed(err or "") or looks_crashed(out or ""))
     return Outcome(finished=True, success=p.returncode == 0, crashed=crashed, exit_code=p.returncode,
                    stdout=out or "", stderr=err or "")
 
 
-def build_env(url: str, mode: str, extra: list[str] | None, scenario: str) -> dict[str, str]:
+def build_env(url: str, mode: str, extra: list[str] | None, scenario: str, mcp_log: str | None = None,
+              mcp_scenario: str | None = None, slow_seconds: float = 4.0) -> dict[str, str]:
     env = dict(os.environ)
-    env["OPENAI_BASE_URL"] = url
+    for k in ("CHAOSLLM_MCP_SCENARIO", "CHAOSLLM_MCP_LOG"):
+        env.pop(k, None)
+    if mcp_log:
+        env["CHAOSLLM_MCP_LOG"] = mcp_log  # read by `chaosllm mcp` (the MCP chaos proxy)
+    if mcp_scenario:
+        env["CHAOSLLM_MCP_SCENARIO"] = mcp_scenario
+        env["CHAOSLLM_MCP_SLOW"] = f"{slow_seconds:g}"
+    root = url[:-3] if url.endswith("/v1") else url
+    env["OPENAI_BASE_URL"] = url  # OpenAI SDK (chat completions and Responses)
     env["OPENAI_API_BASE"] = url
+    env["ANTHROPIC_BASE_URL"] = root  # Claude SDK
+    env["GOOGLE_GEMINI_BASE_URL"] = root  # Google Gen AI SDK (Gemini)
+    env["AZURE_OPENAI_ENDPOINT"] = root  # Azure OpenAI
     env["CHAOSLLM_URL"] = url
+    env["CHAOSLLM_ROOT_URL"] = root
     env["CHAOSLLM_SCENARIO"] = scenario
     env["PYTHONUNBUFFERED"] = "1"
     env.setdefault("PYTHONIOENCODING", "utf-8")
     if mode == "mock":
-        env.setdefault("OPENAI_API_KEY", "chaosllm-mock-key")
+        for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "AZURE_OPENAI_API_KEY"):
+            env.setdefault(key, "chaosllm-mock-key")
+        env.setdefault("OPENAI_API_VERSION", "2024-10-21")
     for item in extra or []:
         if "=" not in item:
             raise ValueError(f"--env needs NAME=VALUE, got {item!r}")
         k, v = item.split("=", 1)
-        env[k.strip()] = v.replace("{url}", url)
+        env[k.strip()] = v.replace("{url}", url).replace("{root}", root)
     return env
 
 
@@ -280,13 +355,27 @@ def run_command(
 
     def one(scn: Scenario | None) -> ScenarioResult:
         faults = scn.faults(opts) if scn else []
-        with ChaosProxy(faults, mode=mode, upstream=upstream) as proxy:
-            run_env = build_env(proxy.url, mode, env, scn.name if scn else "baseline")
-            t = time.monotonic()
-            outcome = run_process(cmd, run_env, timeout, cwd, shell)
-            secs = time.monotonic() - t
-            stats = proxy.stats()
-        return grade(scn, outcome, stats, expect_output, secs)
+        fd, log = tempfile.mkstemp(prefix="chaosllm-mcp-", suffix=".jsonl")
+        os.close(fd)
+        mcp_scn = scn.name if scn and scn.layer == "mcp" else None
+        try:
+            write_session(mcp_scn, log, opts.slow_seconds, ttl=timeout + 30)
+            with ChaosProxy(faults, mode=mode, upstream=upstream) as proxy:
+                run_env = build_env(proxy.url, mode, env, scn.name if scn else "baseline", mcp_log=log,
+                                    mcp_scenario=mcp_scn,
+                                    slow_seconds=opts.slow_seconds)
+                t = time.monotonic()
+                outcome = run_process(cmd, run_env, timeout, cwd, shell)
+                secs = time.monotonic() - t
+                stats = proxy.stats()
+            mcp = read_mcp_log(log)
+        finally:
+            clear_session()
+            try:
+                os.remove(log)
+            except OSError:
+                pass
+        return grade(scn, outcome, stats, expect_output, secs, mcp)
 
     if not skip_baseline:
         if on_progress:
@@ -297,12 +386,17 @@ def run_command(
             on_progress("baseline", base)
         if base.stats.get("requests", 0) == 0:
             report.aborted = ("The app never called the ChaosLLM proxy, so nothing could be tested. Make it use "
-                              "the OPENAI_BASE_URL environment variable, or pass --env YOUR_VAR={url}.")
+                              "its SDK's base URL variable (OPENAI_BASE_URL, ANTHROPIC_BASE_URL, GOOGLE_GEMINI_BASE_URL or "
+                              "AZURE_OPENAI_ENDPOINT), or pass --env YOUR_VAR={url}.")
             return report
         if base.verdict != RECOVERED:
             report.aborted = ("The app did not succeed even without any chaos, so the scenarios were skipped. "
                               "Check the output below" + (" and your --expect pattern." if expect_output else "."))
             return report
+        # The app calls MCP tools through `chaosllm mcp`: test the tool layer too.
+        if base.stats.get("mcp") and scenarios in (None, "all", "quick"):
+            extra = MCP_QUICK_SET if scenarios == "quick" else MCP_SET
+            picked = picked + [s for s in resolve(extra) if s not in picked]
 
     for scn in picked:
         if on_progress:

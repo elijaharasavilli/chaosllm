@@ -23,6 +23,9 @@ class Scenario:
     max_requests: int | None = None  # more than this = hammering the API
     check_retry_after: bool = False
     tags: list[str] = field(default_factory=list)
+    layer: str = "llm"  # "llm" = faults in the AI API calls, "mcp" = faults in MCP tool calls
+    max_tool_calls: int | None = None  # more MCP tool calls than this = hammering the tool
+    max_request_bytes: int | None = None  # a bigger LLM request means a huge tool result went in uncut
 
     def faults(self, opts: Options | None = None) -> list[Fault]:
         return self.build(opts or Options())
@@ -76,7 +79,7 @@ SCENARIOS: dict[str, Scenario] = {s.name: s for s in [
     _s("hang", "Hung request",
        "The first call is accepted but never answered: no bytes, no error.",
        RECOVER,
-       "Always set a request timeout (the OpenAI SDK default is 10 minutes!) and retry after it fires.",
+       "Always set a request timeout (the OpenAI and Claude SDKs wait 10 minutes by default!) and retry after it fires.",
        lambda o: [Fault("hang", F.FirstN(1), F.Hang(o.hang_seconds))],
        tags=["timeout"]),
 
@@ -99,7 +102,7 @@ SCENARIOS: dict[str, Scenario] = {s.name: s for s in [
     _s("malformed_tool_args", "Broken tool-call JSON",
        "The first tool call the model makes has cut-off, invalid JSON arguments.",
        RECOVER,
-       "Wrap json.loads of tool arguments in try/except; send the error back to the model or ask again.",
+       "Parse tool arguments inside try/except (json.loads, JSON.parse); send the error back to the model or ask again.",
        lambda o: [Fault("malformed tool JSON", F.WithTools(F.FirstN(1)), F.Mutate(F.malformed_tool_args,
                                                                                   "malformed tool JSON"))],
        tags=["tools", "validation"]),
@@ -173,16 +176,68 @@ SCENARIOS: dict[str, Scenario] = {s.name: s for s in [
        max_requests=40, tags=["mixed"]),
 ]}
 
-DEFAULT_SET = [n for n in SCENARIOS]
+
+def _m(name: str, title: str, what: str, expect: str, fix: str, **k) -> Scenario:
+    return Scenario(name, title, what, expect, fix, lambda o: [], layer="mcp", tags=["mcp"], **k)
+
+
+MCP_SCENARIOS: dict[str, Scenario] = {s.name: s for s in [
+    _m("mcp_slow_tool", "MCP: slow tool",
+       "Every MCP tool call answers a few seconds late (default 4 s).", RECOVER,
+       "Give tool calls a timeout that is longer than normal slow answers (for example 30 s), not 2 or 3 s."),
+    _m("mcp_tool_error", "MCP: tool returns an error",
+       "The first 2 tool calls come back with isError: true and 'upstream service unavailable'.", RECOVER,
+       "Check isError on every tool result before using it. Retry once, or pass the error text to the model "
+       "so it can try something else.", max_tool_calls=10),
+    _m("mcp_rpc_error", "MCP: protocol error",
+       "The first tool call fails with JSON-RPC error -32603 (internal error).", RECOVER,
+       "Catch the MCP error that call_tool raises (MCPError in the Python SDK) and retry or report it to the "
+       "model instead of crashing.", max_tool_calls=10),
+    _m("mcp_hang", "MCP: hung tool",
+       "The first tool call is accepted but never answered.", RECOVER,
+       "Set a timeout on every tool call (read_timeout_seconds in the Python SDK) and retry after it fires.",
+       max_tool_calls=10),
+    _m("mcp_huge_result", "MCP: huge tool result",
+       "The first tool call returns about 1 MB of text, far more than a model can read.", RECOVER,
+       "Cap tool results before they go to the model (for example the first 20,000 characters) and say they "
+       "were cut.", max_request_bytes=300_000),
+    _m("mcp_garbled_result", "MCP: garbled tool result",
+       "The first 2 tool calls return cut-off JSON.", RECOVER,
+       "Don't assume tool output is valid JSON. Parse it inside try/except (or try/catch) and fall back to the raw text.",
+       max_tool_calls=10),
+    _m("mcp_tools_changed", "MCP: tools renamed mid-run",
+       "The server renames its tools and sends tools/list_changed; calls with the old names fail.", RECOVER,
+       "Re-list tools when you get notifications/tools/list_changed or an 'Unknown tool' error, then retry "
+       "with the new name.", max_tool_calls=10),
+    _m("mcp_server_crash", "MCP: server crashes",
+       "The MCP server process dies on the first tool call.", GRACEFUL,
+       "Catch the closed connection. Restart the server once if you can, otherwise stop with a clear error "
+       "(no traceback, no hang).", max_tool_calls=6),
+]}
+
+LLM_SCENARIOS = dict(SCENARIOS)
+SCENARIOS.update(MCP_SCENARIOS)
+
+DEFAULT_SET = list(LLM_SCENARIOS)
 QUICK_SET = ["rate_limit_burst", "server_flaky", "hang", "connection_drop", "malformed_tool_args", "full_outage"]
+MCP_SET = list(MCP_SCENARIOS)
+MCP_QUICK_SET = ["mcp_tool_error", "mcp_hang", "mcp_server_crash"]
 
 
 def resolve(names: str | list[str] | None) -> list[Scenario]:
-    """'all', 'quick', a comma list ('hang,empty_reply') or a list of names."""
+    """'all', 'quick', 'mcp', 'everything', a comma list ('hang,empty_reply') or a list of names.
+
+    'all' and 'quick' are the AI API scenarios; `chaosllm run` adds the MCP ones on its own when the
+    baseline run shows the app calling MCP tools through `chaosllm mcp`.
+    """
     if names is None or names == "all":
         picked = DEFAULT_SET
     elif names == "quick":
         picked = QUICK_SET
+    elif names == "mcp":
+        picked = MCP_SET
+    elif names == "everything":
+        picked = DEFAULT_SET + MCP_SET
     elif isinstance(names, str):
         picked = [x.strip() for x in names.split(",") if x.strip()]
     else:
