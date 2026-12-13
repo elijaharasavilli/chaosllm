@@ -17,9 +17,9 @@ and when its MCP tools fail, *before* your users find out.
 
 </div>
 
-### 🎬 Demo (58 s, with voiceover)
+### 🎬 Demo (65s, with voiceover)
 
-https://github.com/user-attachments/assets/2ff51605-094e-4910-8ac6-2a5a88b52b0c
+https://github.com/user-attachments/assets/95a1310f-4bed-40d5-a4a6-30f183014f9a
 
 ## Why
 
