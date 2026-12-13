@@ -39,7 +39,18 @@ I built it after my own project ([Ask India's Data](https://github.com/elijahara
 breaking on free-tier 429s, retired models and dropped Gemini thought signatures.
 
 ## Features
-See the [case studies](case-studies/): my own app (93.3 → 100), plus smolagents, shell_gpt and llm.
+
+- **16 real failure scenarios**: 429 with Retry-After, 503, 500, latency, hangs, dropped connections, a retired
+  model, cut-off tool JSON, a hallucinated tool, empty replies, empty `choices`, a cut stream, context overflow,
+  quota exhausted, a full outage and a random mix
+- **A resilience score and a grade** for your app, with a fix tip for every failed scenario
+- **Extra checks**: does your app hammer the API, and does it respect Retry-After?
+- **No code changes**: your app only needs to read `OPENAI_BASE_URL`
+- **Free and offline by default**: a built-in fake LLM answers, so runs need no key and no internet
+- **Passthrough mode** for real APIs: OpenAI, Gemini, Groq, OpenRouter, Ollama, vLLM
+- **Reports** in the terminal, HTML, Markdown and JSON
+- **pytest plugin** and a **CI gate** (`--fail-under`)
+- **Case studies**: my own app (93.3 → 100), plus smolagents, shell_gpt and llm ([read them](case-studies/))
 
 ## Quick start
 
@@ -55,11 +66,14 @@ this automatically). ChaosLLM sets it to its proxy for each run. If your app use
 chaosllm run "python app.py" --env MY_APP_BASE_URL={url}
 ```
 
+The command runs directly, without a shell. If it needs pipes, `&&` or redirects, add `--shell`
+(or put it in a small script).
+
 No API key and no internet are needed: by default the proxy answers with a built-in fake LLM that calls your
 tools and replies, so runs are **free, fast and repeatable**.
 
 ```text
-ChaosLLM 0.1.0  ·  16 scenarios  ·  mode mock  ·  timeout 60s each
+ChaosLLM 0.1.1  ·  16 scenarios  ·  mode mock  ·  timeout 60s each
 Target: python examples/tutorial_agent.py
 
 ✔ baseline: app works through the proxy
@@ -232,13 +246,13 @@ flowchart LR
 
 - Anthropic Messages and native Gemini formats
 - A JavaScript wrapper (`npx chaosllm`)
-- Case studies: resilience scores of popular open-source agents, with fixes sent upstream
+- More case studies on popular open source agents, with fixes sent upstream
 
 ## Development
 
 ```bash
 pip install -e ".[dev]"
-pytest          # 32 tests
+pytest          # 46 tests
 ruff check .
 ```
 

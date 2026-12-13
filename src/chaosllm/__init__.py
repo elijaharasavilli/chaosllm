@@ -1,7 +1,6 @@
 """ChaosLLM: chaos testing for LLM apps and AI agents."""
 
-__version__ = "0.1.0"
-
+from ._version import __version__
 from .faults import (  # noqa: E402
     Always,
     Calls,

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -182,13 +184,42 @@ def _kill_tree(p: subprocess.Popen) -> None:
             pass
 
 
-def run_process(cmd: str, env: dict[str, str], timeout: float, cwd: str | None = None) -> Outcome:
+_SHELL_TOKENS = {"|", "||", "&&", "&", ";", ">", ">>", "<", "2>", "2>&1", "1>"}
+
+
+def split_command(cmd: str) -> list[str]:
+    """Turn "python app.py --flag 'two words'" into an argument list, without a shell.
+
+    Raises ValueError for an empty command, or one that needs shell features (pipes, &&, redirects),
+    so the user can pass --shell on purpose instead.
+    """
+    if os.name == "nt":
+        parts = shlex.split(cmd, posix=False)
+        parts = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
+    else:
+        parts = shlex.split(cmd)
+    if not parts:
+        raise ValueError("the command is empty")
+    if any(p in _SHELL_TOKENS for p in parts):
+        raise ValueError(f"{cmd!r} uses shell features (pipes, &&, redirects). Add --shell to run it through "
+                         "your shell, or put it in a script.")
+    if os.name == "nt":
+        found = shutil.which(parts[0])  # finds npm.cmd, uv.exe and other launchers on PATH
+        if found:
+            parts[0] = found
+    return parts
+
+
+def run_process(cmd: str, env: dict[str, str], timeout: float, cwd: str | None = None,
+                shell: bool = False) -> Outcome:
+    """Run the app. No shell unless asked for, so the command string is never interpreted twice."""
+    args: str | list[str] = cmd if shell else split_command(cmd)
     kwargs: dict[str, Any] = {}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
     else:
         kwargs["start_new_session"] = True
-    p = subprocess.Popen(cmd, shell=True, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    p = subprocess.Popen(args, shell=shell, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", **kwargs)
     try:
         out, err = p.communicate(timeout=timeout)
@@ -239,8 +270,11 @@ def run_command(
     cwd: str | None = None,
     skip_baseline: bool = False,
     on_progress: Progress | None = None,
+    shell: bool = False,
 ) -> Report:
     picked = resolve(scenarios)
+    if not shell:
+        split_command(cmd)  # fail fast with a clear message, before any run
     opts = options or Options()
     report = Report(target=cmd, mode=mode, started_at=time.strftime("%Y-%m-%d %H:%M:%S"))
 
@@ -249,7 +283,7 @@ def run_command(
         with ChaosProxy(faults, mode=mode, upstream=upstream) as proxy:
             run_env = build_env(proxy.url, mode, env, scn.name if scn else "baseline")
             t = time.monotonic()
-            outcome = run_process(cmd, run_env, timeout, cwd)
+            outcome = run_process(cmd, run_env, timeout, cwd, shell)
             secs = time.monotonic() - t
             stats = proxy.stats()
         return grade(scn, outcome, stats, expect_output, secs)

@@ -60,7 +60,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     try:
         rep = run_command(a.command, [s.name for s in picked], mode=a.mode, upstream=a.upstream,
                           timeout=a.timeout, env=a.env, expect_output=a.expect, options=_options(a),
-                          cwd=a.cwd, skip_baseline=a.no_baseline, on_progress=progress)
+                          cwd=a.cwd, skip_baseline=a.no_baseline, on_progress=progress, shell=a.shell)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -151,6 +151,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--fail-under", type=float, default=0.0, help="exit 1 if the score is below this (for CI)")
     r.add_argument("--cwd", help="working directory for the app")
     r.add_argument("--no-baseline", action="store_true", help="skip the no-chaos sanity run")
+    r.add_argument("--shell", action="store_true",
+                   help="run the command through your shell (only needed for pipes, && or redirects)")
     common(r)
     r.set_defaults(fn=cmd_run)
 

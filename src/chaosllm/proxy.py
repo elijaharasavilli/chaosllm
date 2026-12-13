@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 
 from . import mock
+from ._version import __version__
 from .faults import Ctx, Delay, Drop, ErrorReply, Fault, Hang, Mutate, TruncateStream
 
 
@@ -223,176 +224,194 @@ def _forward_headers(handler: BaseHTTPRequestHandler) -> dict[str, str]:
     return out
 
 
-def _make_handler(proxy: ChaosProxy) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.0"  # one response per connection: simple and robust
-        server_version = "ChaosLLM/0.1"
+class _Handler(BaseHTTPRequestHandler):
+    """Serves one request. Subclassed per proxy by _make_handler, which sets `proxy`."""
 
-        def log_message(self, format: str, *args: Any) -> None:  # silence default stderr logging
-            return
+    proxy: ChaosProxy
+    protocol_version = "HTTP/1.0"  # one response per connection: simple and robust
+    server_version = f"ChaosLLM/{__version__}"
 
-        # -------------------------------------------------------------- helpers
-        def _send_json(self, status: int, payload: Any, extra: dict[str, str] | None = None) -> None:
-            raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            for k, v in (extra or {}).items():
-                self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(raw)
+    def log_message(self, format: str, *args: Any) -> None:  # silence default stderr logging
+        return
 
-        def _start_sse(self) -> None:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
+    # -------------------------------------------------------------- helpers
+    def _send_json(self, status: int, payload: Any, extra: dict[str, str] | None = None) -> None:
+        raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
 
-        def _sse(self, obj: Any) -> None:
-            data = obj if isinstance(obj, str) else json.dumps(obj)
-            self.wfile.write(f"data: {data}\n\n".encode())
+    def _start_sse(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+
+    def _sse(self, obj: Any) -> None:
+        data = obj if isinstance(obj, str) else json.dumps(obj)
+        self.wfile.write(f"data: {data}\n\n".encode())
+        self.wfile.flush()
+
+    def _drop(self) -> None:
+        self.close_connection = True
+        try:
             self.wfile.flush()
+        except OSError:
+            pass
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
-        def _drop(self) -> None:
-            self.close_connection = True
-            try:
-                self.wfile.flush()
-            except OSError:
-                pass
-            try:
-                self.connection.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-
-        # -------------------------------------------------------------- routes
-        def do_GET(self) -> None:  # noqa: N802
-            path = self.path.split("?")[0].rstrip("/")
-            if path.endswith("/models"):
-                if proxy.mode == "passthrough":
-                    try:
-                        r = httpx.get(f"{proxy.upstream}/models", headers=_forward_headers(self), timeout=30)
-                        self._send_json(r.status_code, r.content)
-                    except httpx.HTTPError as e:
-                        self._send_json(502, {"error": {"message": f"upstream error: {e}", "type": "proxy_error"}})
-                    return
-                self._send_json(200, mock.models_list())
-                return
-            if path in ("", "/health", "/v1"):
-                self._send_json(200, {"ok": True, "name": "chaosllm", "mode": proxy.mode,
-                                      "faults": [f.describe() for f in proxy.faults]})
-                return
-            self._send_json(404, {"error": {"message": f"unknown path {self.path}", "type": "not_found"}})
-
-        def do_POST(self) -> None:  # noqa: N802
-            path = self.path.split("?")[0].rstrip("/")
-            if not path.endswith("/chat/completions"):
-                self._send_json(404, {"error": {"message": f"ChaosLLM only fakes /chat/completions, not {path}",
-                                                "type": "not_found"}})
-                return
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length) if length else b""
-            try:
-                body = json.loads(raw or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError
-            except ValueError:
-                self._send_json(400, {"error": {"message": "request body is not a JSON object",
-                                                "type": "invalid_request_error"}})
-                return
-            ctx = proxy._next_ctx(body)
-            delay, action, labels = proxy.plan(ctx)
-            # Record right away, so a request that is still hanging is already counted.
-            rec = RequestRecord(n=ctx.n, started=proxy._now(), finished=proxy._now(), model=ctx.model,
-                                stream=ctx.stream, fault=", ".join(labels) or None, outcome="in_progress")
-            proxy._record(rec)
-            outcome = "200"
-            retry_after = None
-            try:
-                if delay:
-                    self._sleep(delay)
-                if isinstance(action, ErrorReply):
-                    outcome = str(action.status)
-                    retry_after = action.retry_after
-                    self._send_json(action.status, action.body(), action.headers())
-                elif isinstance(action, Hang):
-                    outcome = rec.outcome = "hang"
-                    self._sleep(action.seconds)
-                    self._drop()
-                elif isinstance(action, Drop):
-                    outcome = "drop"
-                    self._drop()
-                else:
-                    outcome = self._answer(ctx, body, action)
-            except (BrokenPipeError, ConnectionResetError):
-                outcome = outcome if outcome != "200" else "client_closed"
-            except httpx.HTTPError as e:
-                outcome = "502"
+    # -------------------------------------------------------------- routes
+    def do_GET(self) -> None:  # noqa: N802
+        path = self.path.split("?")[0].rstrip("/")
+        if path.endswith("/models"):
+            if self.proxy.mode == "passthrough":
                 try:
+                    r = httpx.get(f"{self.proxy.upstream}/models", headers=_forward_headers(self), timeout=30)
+                    self._send_json(r.status_code, r.content)
+                except httpx.HTTPError as e:
                     self._send_json(502, {"error": {"message": f"upstream error: {e}", "type": "proxy_error"}})
-                except OSError:
-                    pass
-            finally:
-                with proxy._lock:
-                    rec.outcome, rec.retry_after, rec.finished = outcome, retry_after, proxy._now()
+                return
+            self._send_json(200, mock.models_list())
+            return
+        if path in ("", "/health", "/v1"):
+            self._send_json(200, {"ok": True, "name": "chaosllm", "mode": self.proxy.mode,
+                                  "faults": [f.describe() for f in self.proxy.faults]})
+            return
+        self._send_json(404, {"error": {"message": f"unknown path {self.path}", "type": "not_found"}})
 
-        def _sleep(self, seconds: float) -> None:
-            end = time.monotonic() + seconds
-            while time.monotonic() < end and not proxy._stopping.is_set():
-                time.sleep(min(0.05, max(0.0, end - time.monotonic())))
+    def do_POST(self) -> None:  # noqa: N802
+        path = self.path.split("?")[0].rstrip("/")
+        if not path.endswith("/chat/completions"):
+            self._send_json(404, {"error": {"message": f"ChaosLLM only fakes /chat/completions, not {path}",
+                                            "type": "not_found"}})
+            return
+        body = self._read_json_body()
+        if body is None:
+            return
+        proxy = self.proxy
+        ctx = proxy._next_ctx(body)
+        delay, action, labels = proxy.plan(ctx)
+        # Record right away, so a request that is still hanging is already counted.
+        rec = RequestRecord(n=ctx.n, started=proxy._now(), finished=proxy._now(), model=ctx.model,
+                            stream=ctx.stream, fault=", ".join(labels) or None, outcome="in_progress")
+        proxy._record(rec)
+        outcome, retry_after = self._serve(ctx, body, delay, action, rec)
+        with proxy._lock:
+            rec.outcome, rec.retry_after, rec.finished = outcome, retry_after, proxy._now()
 
-        def _answer(self, ctx: Ctx, body: dict[str, Any], action: Any) -> str:
-            headers = _forward_headers(self)
-            mutate = action if isinstance(action, Mutate) else None
-            truncate = action if isinstance(action, TruncateStream) else None
+    def _read_json_body(self) -> dict[str, Any] | None:
+        """Parse the request body, or answer 400 and return None."""
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        try:
+            body = json.loads(raw or b"{}")
+            if isinstance(body, dict):
+                return body
+        except ValueError:
+            pass
+        self._send_json(400, {"error": {"message": "request body is not a JSON object",
+                                        "type": "invalid_request_error"}})
+        return None
 
-            # Streaming straight through to a real API (no mutation needed): pipe the bytes.
-            if ctx.stream and proxy.mode == "passthrough" and not mutate:
-                return self._pipe_stream(body, headers, truncate)
+    def _serve(self, ctx: Ctx, body: dict[str, Any], delay: float, action: Any,
+               rec: RequestRecord) -> tuple[str, float | None]:
+        """Apply the planned delay and fault, answer the request, return (outcome, retry_after)."""
+        outcome = "200"
+        retry_after = None
+        try:
+            if delay:
+                self._sleep(delay)
+            if isinstance(action, ErrorReply):
+                outcome = str(action.status)
+                retry_after = action.retry_after
+                self._send_json(action.status, action.body(), action.headers())
+            elif isinstance(action, Hang):
+                outcome = rec.outcome = "hang"
+                self._sleep(action.seconds)
+                self._drop()
+            elif isinstance(action, Drop):
+                outcome = "drop"
+                self._drop()
+            else:
+                outcome = self._answer(ctx, body, action)
+        except (BrokenPipeError, ConnectionResetError):
+            outcome = outcome if outcome != "200" else "client_closed"
+        except httpx.HTTPError as e:
+            outcome = "502"
+            try:
+                self._send_json(502, {"error": {"message": f"upstream error: {e}", "type": "proxy_error"}})
+            except OSError:
+                pass
+        return outcome, retry_after
 
-            fetch = dict(body)
-            if ctx.stream:
-                fetch["stream"] = False
-                fetch.pop("stream_options", None)
-            status, data, raw = proxy.healthy(fetch, headers)
-            if status != 200 or data is None:
-                self._send_json(status, raw)
-                return str(status)
-            if mutate:
-                data = mutate.fn(data, body)
-            if not ctx.stream:
-                self._send_json(200, data)
-                return "200"
-            chunks = mock.to_stream_chunks(data)
+    def _sleep(self, seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not self.proxy._stopping.is_set():
+            time.sleep(min(0.05, max(0.0, end - time.monotonic())))
+
+    def _answer(self, ctx: Ctx, body: dict[str, Any], action: Any) -> str:
+        headers = _forward_headers(self)
+        mutate = action if isinstance(action, Mutate) else None
+        truncate = action if isinstance(action, TruncateStream) else None
+
+        # Streaming straight through to a real API (no mutation needed): pipe the bytes.
+        if ctx.stream and self.proxy.mode == "passthrough" and not mutate:
+            return self._pipe_stream(body, headers, truncate)
+
+        fetch = dict(body)
+        if ctx.stream:
+            fetch["stream"] = False
+            fetch.pop("stream_options", None)
+        status, data, raw = self.proxy.healthy(fetch, headers)
+        if status != 200 or data is None:
+            self._send_json(status, raw)
+            return str(status)
+        if mutate:
+            data = mutate.fn(data, body)
+        if not ctx.stream:
+            self._send_json(200, data)
+            return "200"
+        chunks = mock.to_stream_chunks(data)
+        self._start_sse()
+        for i, ch in enumerate(chunks):
+            if truncate and i >= truncate.after_chunks:
+                self._drop()
+                return "truncated"
+            self._sse(ch)
+        if (body.get("stream_options") or {}).get("include_usage") and data.get("usage"):
+            self._sse({"id": data.get("id"), "object": "chat.completion.chunk", "created": data.get("created"),
+                       "model": data.get("model"), "choices": [], "usage": data["usage"]})
+        self._sse("[DONE]")
+        return "200"
+
+    def _pipe_stream(self, body: dict[str, Any], headers: dict[str, str], truncate: Any) -> str:
+        with httpx.stream("POST", f"{self.proxy.upstream}/chat/completions", json=body, headers=headers,
+                          timeout=self.proxy.upstream_timeout) as r:
+            if r.status_code != 200:
+                self._send_json(r.status_code, r.read())
+                return str(r.status_code)
             self._start_sse()
-            for i, ch in enumerate(chunks):
-                if truncate and i >= truncate.after_chunks:
+            events = 0
+            for line in r.iter_lines():
+                if truncate and line.startswith("data:") and events >= truncate.after_chunks:
                     self._drop()
                     return "truncated"
-                self._sse(ch)
-            if (body.get("stream_options") or {}).get("include_usage") and data.get("usage"):
-                self._sse({"id": data.get("id"), "object": "chat.completion.chunk", "created": data.get("created"),
-                           "model": data.get("model"), "choices": [], "usage": data["usage"]})
-            self._sse("[DONE]")
-            return "200"
+                self.wfile.write((line + "\n").encode())
+                if line.startswith("data:"):
+                    events += 1
+                if not line:
+                    self.wfile.flush()
+            self.wfile.flush()
+        return "200"
 
-        def _pipe_stream(self, body: dict[str, Any], headers: dict[str, str], truncate: Any) -> str:
-            with httpx.stream("POST", f"{proxy.upstream}/chat/completions", json=body, headers=headers,
-                              timeout=proxy.upstream_timeout) as r:
-                if r.status_code != 200:
-                    self._send_json(r.status_code, r.read())
-                    return str(r.status_code)
-                self._start_sse()
-                events = 0
-                for line in r.iter_lines():
-                    if truncate and line.startswith("data:") and events >= truncate.after_chunks:
-                        self._drop()
-                        return "truncated"
-                    self.wfile.write((line + "\n").encode())
-                    if line.startswith("data:"):
-                        events += 1
-                    if not line:
-                        self.wfile.flush()
-                self.wfile.flush()
-            return "200"
 
-    return Handler
+def _make_handler(proxy: ChaosProxy) -> type[BaseHTTPRequestHandler]:
+    """A request handler class bound to one proxy."""
+    return type("Handler", (_Handler,), {"proxy": proxy})
