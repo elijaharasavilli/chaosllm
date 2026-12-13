@@ -17,6 +17,10 @@ Find out how your app behaves when the AI API rate-limits you, goes down, hangs,
 
 </div>
 
+### 🎬 Demo (58 s, with voiceover)
+
+https://github.com/user-attachments/assets/2ff51605-094e-4910-8ac6-2a5a88b52b0c
+
 ## Why
 
 Every LLM app talks to an API that fails in ways normal tests never cover:
