@@ -1,6 +1,6 @@
 {
   "name": "chaosllm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Chaos testing for LLM apps and AI agents. Run it with npx: it finds Python and runs the chaosllm tool for you.",
   "bin": { "chaosllm": "bin/chaosllm.js" },
   "files": ["bin/chaosllm.js", "README.md", "LICENSE"],

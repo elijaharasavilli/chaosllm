@@ -68,10 +68,21 @@ Recovers well from broken tool JSON and hallucinated tools. Two real problems:
 | Tool | Issue | PR | Status |
 |---|---|---|---|
 | Ask India's Data | 404 fallback, empty choices | fixed in my repo | ✅ fixed |
-| smolagents | insufficient_quota retried as a rate limit | (link) | waiting |
-| smolagents | empty choices crash | (link) | waiting |
-| llm | request timeout option | (link) | waiting |
+| smolagents | insufficient_quota retried as a rate limit | [#3441](https://github.com/huggingface/smolagents/issues/3441), fixed by the maintainers in [#3460](https://github.com/huggingface/smolagents/pull/3460) | ✅ fixed upstream |
+| smolagents | empty choices crash | already fixed on main when I checked (Dec 2026) | ✅ fixed upstream |
+| llm | request timeout option | added a repro to the open timeout issue | waiting |
 | shell_gpt | traceback instead of a short message | (link) | waiting |
+
+## Static scan (`chaosllm scan`, 0.3)
+
+The same projects, scanned on 17 Dec 2026 with `chaosllm scan` (main code only; tests and examples skipped).
+Every finding below was checked by hand.
+
+| Project | Findings | What they are |
+|---|---|---|
+| simonw/llm 0.38 | 4 | `openai.OpenAI(**kwargs)` built without a timeout in `get_client` (sync and async), an embeddings client without a timeout, and an unchecked `completion.choices[0]` in the legacy completion model |
+| huggingface/smolagents (main) | 6 | four built-in web tools call `requests.get` with no timeout (one slow site freezes the agent), and the OpenAI and Azure OpenAI models are created from `client_kwargs` with no default timeout |
+| AutoReel AI (mine) | 0 | |
 
 ## Tutorial agent vs hardened agent
 

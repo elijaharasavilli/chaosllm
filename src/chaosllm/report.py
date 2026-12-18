@@ -138,88 +138,115 @@ def to_json(rep: Report) -> str:
 # --------------------------------------------------------------------------- html
 
 _CSS = """
-:root{--bg:#0B0B0C;--panel:#141416;--line:#26262a;--text:#f4f4f2;--muted:#9a9a9f;--lime:#C6F432;
---amber:#f5b83d;--red:#ff6b5e;--grey:#6b6b70}
-@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#f7f7f4;--panel:#fff;--line:#e4e4df;
---text:#111;--muted:#5f5f63;--lime:#4f7a00;--amber:#a86b00;--red:#c4362a;--grey:#8a8a8f}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
-font:15px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-main{max-width:980px;margin:0 auto;padding:40px 16px 64px}
-.eyebrow{font:12px ui-monospace,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-h1{font-size:34px;letter-spacing:-.02em;margin:6px 0 4px}h1 em{color:var(--lime);font-style:italic}
-.meta{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
-.top{display:grid;grid-template-columns:auto 1fr;gap:28px;align-items:center;margin:28px 0;
-background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px}
-.ring{width:132px;height:132px;border-radius:50%;display:grid;place-items:center;
-background:conic-gradient(var(--c) calc(var(--p)*1%),var(--line) 0)}
-.ring div{width:104px;height:104px;border-radius:50%;background:var(--panel);display:grid;place-items:center;text-align:center}
-.ring b{font-size:34px;line-height:1}.ring small{color:var(--muted);font-size:12px}
-.counts{display:flex;flex-wrap:wrap;gap:10px}.counts span{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font:12px ui-monospace,Consolas,monospace;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
-.badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}
-.pass{background:color-mix(in srgb,var(--lime) 18%,transparent);color:var(--lime)}
-.part{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
-.fail{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}
-.skip{background:color-mix(in srgb,var(--grey) 20%,transparent);color:var(--grey)}
-details{margin-top:6px}summary{cursor:pointer;color:var(--muted);font-size:13px}
-.fix{border-left:3px solid var(--lime);padding:6px 10px;margin:8px 0;background:color-mix(in srgb,var(--lime) 6%,transparent)}
-pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;font-size:12px;max-height:220px;white-space:pre-wrap;word-break:break-word}
-.wrap{overflow-x:auto}footer{margin-top:28px;color:var(--muted);font-size:13px}
-@media (max-width:640px){.top{grid-template-columns:1fr;justify-items:center;text-align:center}.hide-sm{display:none}}
+:root{--paper:#F3F5F4;--sheet:#FFFFFF;--ink:#0F1C26;--ink-2:#4A5A66;--rule:#D5DCDF;--rule-2:#E7ECEC;
+--pass:#0B7A63;--part:#A66A00;--fail:#C23A2E;--skip:#8A969E;
+--display:Bahnschrift,"DIN Alternate","DIN Next","D-DIN","Barlow Semi Condensed","Roboto Condensed","Arial Narrow",sans-serif;
+--body:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+--mono:"Cascadia Code","SF Mono",Menlo,Consolas,monospace}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#0D1820;--sheet:#132430;--ink:#E4EAE8;
+--ink-2:#93A4AE;--rule:#26404F;--rule-2:#1B3140;--pass:#46C7A3;--part:#E2A54A;--fail:#FF7466;--skip:#6F8290}}
+*{box-sizing:border-box}html{background:var(--paper)}
+body{margin:0;color:var(--ink);font:15px/1.6 var(--body);-webkit-font-smoothing:antialiased}
+main{max-width:1000px;margin:0 auto;padding:56px 24px 72px}
+h1{font:600 40px/1.05 var(--display);letter-spacing:-.01em;margin:0 0 10px;font-stretch:condensed}
+h2{font:600 20px/1.2 var(--display);margin:40px 0 12px}
+.lede{font-size:17px;color:var(--ink-2);max-width:62ch;margin:0}
+.meta{color:var(--ink-2);font-size:13px;overflow-wrap:anywhere}
+code{font:13px var(--mono);background:var(--rule-2);padding:1px 6px;border-radius:4px;color:var(--ink)}
+.head{display:grid;grid-template-columns:1fr auto;gap:32px;align-items:end;padding-bottom:28px;border-bottom:2px solid var(--ink)}
+.grade{text-align:right;font-family:var(--display);line-height:.82}
+.grade b{display:block;font-size:132px;font-weight:700;letter-spacing:-.04em;color:var(--g)}
+.grade span{font-size:20px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.trace{display:flex;gap:3px;margin:28px 0 10px;height:46px;align-items:stretch}
+.trace i{flex:1;border-radius:2px;background:var(--c);position:relative;min-width:6px}
+.trace i.skip{background:repeating-linear-gradient(135deg,var(--skip) 0 2px,transparent 2px 6px);opacity:.55}
+.trace i.part{height:60%;align-self:flex-end}.trace i.fail{height:30%;align-self:flex-end}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:13px;color:var(--ink-2)}
+.key b{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
+.key i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;background:var(--c)}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+th,td{text-align:left;padding:14px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font:600 13px var(--display);color:var(--ink-2);border-bottom:1px solid var(--ink)}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.res{font-weight:600;white-space:nowrap}.res::before{content:"";display:inline-block;width:8px;height:8px;
+border-radius:2px;margin-right:8px;background:currentColor;vertical-align:1px}
+.pass{color:var(--pass)}.part{color:var(--part)}.fail{color:var(--fail)}.skip{color:var(--skip)}
+.title{font-weight:600}
+.fix{margin:10px 0 2px;padding:2px 0 2px 14px;border-left:2px solid var(--ink)}
+details{margin-top:8px}summary{cursor:pointer;color:var(--ink-2);font-size:13px}
+summary:focus-visible,a:focus-visible,button:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:2px}
+pre{background:var(--sheet);border:1px solid var(--rule);border-radius:6px;padding:12px 14px;overflow:auto;
+font:12.5px/1.55 var(--mono);max-height:260px;white-space:pre-wrap;word-break:break-word}
+.wrap{overflow-x:auto}footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--rule);color:var(--ink-2);font-size:13px}
+@media (max-width:680px){main{padding:32px 16px}.head{grid-template-columns:1fr}.grade{text-align:left}
+.grade b{font-size:96px}.hide-sm{display:none}h1{font-size:32px}}
 """
+
+def _cls(r: ScenarioResult) -> str:
+    if r.verdict == NOT_TRIGGERED:
+        return "skip"
+    return "pass" if r.passed else "part" if r.points else "fail"
 
 
 def _badge(r: ScenarioResult) -> str:
-    cls = "skip" if r.verdict == NOT_TRIGGERED else "pass" if r.passed else "part" if r.points else "fail"
-    return f'<span class="badge {cls}">{html.escape(LABEL.get(r.verdict, r.verdict))}</span>'
+    return f'<span class="res {_cls(r)}">{html.escape(LABEL.get(r.verdict, r.verdict))}</span>'
 
 
 def to_html(rep: Report) -> str:
     e = html.escape
-    color = "var(--lime)" if rep.grade in ("A", "B") else "var(--amber)" if rep.grade == "C" else "var(--red)"
-    rows = []
+    rows, trace = [], []
     for r in rep.results:
-        checks = "".join(
-            f"<li>{'✔' if c.ok else '✘'} {e(c.name)}: {e(c.detail)}</li>" for c in r.checks)
+        cls = _cls(r)
+        trace.append(f"<i class='{cls}' style='--c:var(--{cls})' title='{e(r.title)}: "
+                     f"{e(LABEL.get(r.verdict, r.verdict))}'></i>")
+        checks = "".join(f"<li>{'✔' if c.ok else '✘'} {e(c.name)}: {e(c.detail)}</li>" for c in r.checks)
         out = ""
         if r.stderr_tail:
-            out += f"<p class='eyebrow'>app stderr</p><pre>{e(r.stderr_tail)}</pre>"
+            out += f"<p class='meta'>What the app printed to stderr:</p><pre>{e(r.stderr_tail)}</pre>"
         if r.stdout_tail:
-            out += f"<p class='eyebrow'>app stdout</p><pre>{e(r.stdout_tail)}</pre>"
-        fix = "" if r.passed or r.verdict == NOT_TRIGGERED else f"<div class='fix'><b>Fix:</b> {e(r.fix)}</div>"
+            out += f"<p class='meta'>What the app printed:</p><pre>{e(r.stdout_tail)}</pre>"
+        fix = "" if r.passed or r.verdict == NOT_TRIGGERED else f"<div class='fix'><b>Fix.</b> {e(r.fix)}</div>"
         rows.append(
-            f"<tr><td><b>{e(r.title)}</b><div class='meta'>{e(r.what)}</div>{fix}"
+            f"<tr><td><div class='title'>{e(r.title)}</div><div class='meta'>{e(r.what)}</div>{fix}"
             f"<details><summary>Details</summary>{'<ul>' + checks + '</ul>' if checks else ''}"
             f"<p class='meta'>Outcomes: {e(json.dumps(r.stats.get('outcomes', {})))}</p>{out}</details></td>"
             f"<td class='hide-sm'>{e(r.expect)}</td><td>{_badge(r)}</td>"
-            f"<td class='hide-sm'>{r.stats.get('requests', 0)}</td><td class='hide-sm'>{r.seconds:g}s</td></tr>")
+            f"<td class='num hide-sm'>{r.stats.get('requests', 0)}</td><td class='num hide-sm'>{r.seconds:.1f} s</td></tr>")
+    apis = f" through the {e(', '.join(rep.apis))} API" if rep.apis else ""
+    lede = (f"How <code>{e(rep.target)}</code> held up when its AI calls failed on purpose, "
+            f"one failure at a time{apis}.")
     if rep.aborted:
-        body = f"<div class='fix'><b>Baseline failed.</b> {e(rep.aborted)}</div>"
+        body = f"<div class='fix'><b>The app didn't work even without failures.</b> {e(rep.aborted)}</div>"
         if rep.baseline and (rep.baseline.stderr_tail or rep.baseline.stdout_tail):
             body += f"<pre>{e(rep.baseline.stderr_tail or rep.baseline.stdout_tail)}</pre>"
+        grade = ""
     else:
+        g = "pass" if rep.grade in ("A", "B") else "part" if rep.grade == "C" else "fail"
+        grade = (f"<div class='grade' style='--g:var(--{g})' aria-label='Grade {rep.grade}, score {rep.score:g} of 100'>"
+                 f"<b>{rep.grade}</b><span>{rep.score:g} / 100</span></div>")
         n_fail = sum(1 for r in rep.counted if not r.passed)
         n_skip = len(rep.results) - len(rep.counted)
+        mcp = (f"<span><b>{rep.tool_calls}</b> MCP tool calls, {rep.tool_wasted} wasted</span>"
+               if rep.tool_calls else "")
         body = f"""
-<section class="top"><div class="ring" style="--p:{rep.score};--c:{color}"><div><span><b>{rep.grade}</b><br>
-<small>{rep.score:g}/100</small></span></div></div>
-<div><p class="eyebrow">Resilience score</p><div class="counts"><span>✔ {rep.passed} passed</span>
-<span>✘ {n_fail} failed</span><span>– {n_skip} not triggered</span><span>{len(rep.results)} scenarios</span>
-<span>{rep.total_calls} calls, {rep.wasted_calls} wasted</span>{f"<span>{rep.tool_calls} MCP tool calls, {rep.tool_wasted} wasted</span>" if rep.tool_calls else ""}</div>
-<p class="meta">Each scenario runs your app once through a proxy that injects one kind of failure.
-Recovered = finished anyway. Failed gracefully = clear error, no crash, no hang.</p></div></section>
+<div class="trace" role="img" aria-label="One bar per scenario: tall means it passed">{''.join(trace)}</div>
+<div class="key"><span><i style="--c:var(--pass)"></i><b>{rep.passed}</b> passed</span>
+<span><i style="--c:var(--fail)"></i><b>{n_fail}</b> failed</span>
+<span><i style="--c:var(--skip)"></i><b>{n_skip}</b> not triggered</span>
+<span><b>{rep.total_calls}</b> AI calls, {rep.wasted_calls} wasted</span>{mcp}</div>
+<h2>Scenarios</h2>
 <div class="wrap"><table><thead><tr><th>Scenario</th><th class="hide-sm">Expected</th><th>Result</th>
-<th class="hide-sm">Requests</th><th class="hide-sm">Time</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>"""
+<th class="hide-sm">Calls</th><th class="hide-sm">Time</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+<p class="meta">Recovered means the app finished the task anyway. Failed gracefully means it stopped with a clear
+error: no crash, no hang.</p>"""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>ChaosLLM report</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ChaosLLM resilience report</title>
 <style>{_CSS}</style></head><body><main>
-<p class="eyebrow">ChaosLLM · resilience report</p><h1>How does your app <em>fail?</em></h1>
-<p class="meta">Target: <code>{e(rep.target)}</code> · mode {e(rep.mode)}{e(" · API: " + ", ".join(rep.apis)) if rep.apis else ""} · {e(rep.started_at)}</p>
+<header class="head"><div><h1>Resilience report</h1><p class="lede">{lede}</p>
+<p class="meta">Mode: {e(rep.mode)}. Run on {e(rep.started_at)}.</p></div>{grade}</header>
 {body}
-<footer>Generated by ChaosLLM. Re-run after each fix to watch the score climb.</footer>
+<footer>Made with ChaosLLM. Run it again after each fix and watch the grade change.</footer>
 </main></body></html>"""
-
 
 def write(rep: Report, path: str) -> None:
     lower = path.lower()

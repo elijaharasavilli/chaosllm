@@ -5,23 +5,23 @@ from __future__ import annotations
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>ChaosLLM live</title>
 <style>
-:root{--bg:#0B0B0C;--panel:#141416;--line:#26262a;--text:#f4f4f2;--muted:#9a9a9f;--lime:#C6F432;--amber:#f5b83d;--red:#ff6b5e;--blue:#6cb6ff}
-@media (prefers-color-scheme: light){:root{--bg:#f7f7f4;--panel:#fff;--line:#e4e4df;--text:#111;--muted:#5f5f63;--lime:#4f7a00;--amber:#a86b00;--red:#c4362a;--blue:#1d63b8}}
+:root{--bg:#0D1820;--panel:#132430;--line:#26404F;--text:#E4EAE8;--muted:#93A4AE;--accent:#E4EAE8;--ok:#46C7A3;--amber:#E2A54A;--bad:#FF7466;--grey:#6F8290;--blue:#7FB3D5;--on-accent:#0D1820}
+@media (prefers-color-scheme: light){:root{--bg:#F3F5F4;--panel:#FFFFFF;--line:#D5DCDF;--text:#0F1C26;--muted:#4A5A66;--accent:#0F1C26;--ok:#0B7A63;--amber:#A66A00;--bad:#C23A2E;--grey:#8A969E;--blue:#1D5F8A;--on-accent:#FFFFFF}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 main{max-width:1000px;margin:0 auto;padding:28px 16px 56px}
 .eyebrow{font:12px ui-monospace,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-h1{font-size:28px;margin:4px 0 2px;letter-spacing:-.02em}h1 em{color:var(--lime)}
+h1{font-size:28px;margin:4px 0 2px;letter-spacing:-.02em}h1 em{color:var(--accent)}
 .meta{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:20px 0}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
 .card b{display:block;font-size:30px;line-height:1.1}.card span{color:var(--muted);font-size:13px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:14px 0}
-.strip{display:flex;gap:3px;flex-wrap:wrap;min-height:22px}.strip i{width:12px;height:22px;border-radius:3px;background:var(--lime)}
-.strip i.err{background:var(--red)}.strip i.slow{background:var(--amber)}.strip i.live{background:var(--blue);animation:p 1s infinite}
+.strip{display:flex;gap:3px;flex-wrap:wrap;min-height:22px}.strip i{width:12px;height:22px;border-radius:3px;background:var(--ok)}
+.strip i.err{background:var(--bad)}.strip i.slow{background:var(--amber)}.strip i.live{background:var(--blue);animation:p 1s infinite}
 @keyframes p{50%{opacity:.35}}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}
 th{font:11px ui-monospace,Consolas,monospace;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
-.o{border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600}.ok{color:var(--lime)}.bad{color:var(--red)}.warn{color:var(--amber)}.run{color:var(--blue)}
+.o{border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--amber)}.run{color:var(--blue)}
 .wrap{overflow-x:auto}code{font:12px ui-monospace,Consolas,monospace}
 ul{margin:6px 0 0;padding-left:18px}
 </style></head><body><main>

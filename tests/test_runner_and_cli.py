@@ -89,7 +89,7 @@ def test_reports_render_and_escape(example, tmp_path):
     rep = run_command(example("tutorial_agent.py") + ' "<script>"', ["internal_error", "unknown_tool"], timeout=10)
     html = R.to_html(rep)
     assert "<script>" not in html and "&lt;script&gt;" in html
-    assert "Hallucinated tool" in html and "Fix:" in html
+    assert "Hallucinated tool" in html and "<b>Fix.</b>" in html
     md = R.to_markdown(rep)
     assert "| Scenario |" in md and "How to fix" in md
     data = json.loads(R.to_json(rep))

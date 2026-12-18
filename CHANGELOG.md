@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.3.0 (Dec 2026): fix what breaks
+
+### Find, fix and prove
+- `chaosllm scan`: a static scan (Python `ast`, never runs your code) for 9 patterns behind real outages: AI
+  clients with no timeout (OpenAI, Anthropic, Groq, Together, Cerebras, Gemini's `genai.Client`, LiteLLM, and
+  clients built from a `**kwargs` dict that never sets one), `requests` calls with no timeout in AI code, unchecked
+  `choices[0]` / `candidates[0]`, unguarded tool-call JSON, unchecked tool names, endless tenacity/backoff retries,
+  retrying every exception, retrying an exhausted quota, and SDK retries turned off with no retry of your own.
+  Exact file, line and function; `--json`, `--fail-on-findings`, `# chaosllm: ignore[rule]`.
+- `chaosllm fix`: one ready-to-paste prompt per problem for Claude Code, Cursor, Copilot or Codex, in
+  `FIX-PROMPTS.md` and a `FIXES.html` page with Copy buttons. Findings are confirmed by a chaos report when a failing
+  scenario points at their file; failures no pattern explains get a "find it first" prompt with the traceback.
+- `chaosllm fix --apply`: a model (Gemini or Groq free tiers, or any OpenAI-compatible API) writes the patch and a
+  regression test. Each attempt runs in a throwaway git worktree and is kept only if the test fails before the
+  change, passes after it, the whole suite passes and, for confirmed findings, the chaos scenarios improve with no
+  regressions. Up to 3 attempts with the failure reason fed back. Output: `.patch` + `.PR.md`. Nothing is pushed.
+- `chaosllm verify`: runs your tests and the scenarios from an earlier report again; passes only when something got
+  fixed and nothing regressed. `--evidence` writes the before and after table for the pull request.
+- `chaosllm cost`: extra calls, user wait, lost tasks and dollars per month for each failing scenario, with every
+  assumption printed (a hang counts the SDK's real 600 s).
+- `chaosllm agent`: an MCP server (stdio, no extra dependencies) with `scan`, `chaos_run`, `fix_prompts`, `verify`
+  and `list_scenarios`, so a coding agent can run the whole loop.
+- `chaosllm bench`: ResilienceBench, 15 small projects with one planted bug each and a hidden check the fixer never
+  sees. Reports found / verified / really correct per case, attempts, time and tokens, to compare models.
+
+### Look
+- New design for the HTML report, the FIXES page and the live dashboard: an engineering test report with the grade
+  set large, one bar per scenario, plain-language labels, light and dark themes.
+
+### Real-world results
+- simonw/llm 0.38: 4 findings (no timeout on its OpenAI clients, an unchecked legacy `choices[0]`).
+- smolagents: built-in web tools call `requests.get` with no timeout, and the OpenAI and Azure models are created
+  without a default timeout.
+
+166 tests.
+
 ## 0.2.0 (Dec 2026)
 
 ### Every major LLM API

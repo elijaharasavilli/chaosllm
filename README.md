@@ -2,17 +2,17 @@
 
 # ChaosLLM
 
-**Chaos testing for LLM apps and AI agents.**
+**Chaos testing for LLM apps and AI agents, and the fixes that go with it.**
 Find out how your app behaves when the AI API rate-limits you, goes down, hangs, or returns broken tool calls,
-and when its MCP tools fail, *before* your users find out.
+and when its MCP tools fail, *before* your users find out. Then find the exact line, fix it, and prove the fix.
 
 [![CI](https://github.com/elijaharasavilli/chaosllm/actions/workflows/ci.yml/badge.svg)](https://github.com/elijaharasavilli/chaosllm/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/Python-3.10%2B-0b0b0c?logo=python&logoColor=C6F432)
-![Scenarios](https://img.shields.io/badge/scenarios-24-C6F432?labelColor=0b0b0c)
-![License](https://img.shields.io/badge/license-MIT-C6F432?labelColor=0b0b0c)
-[![PyPI](https://img.shields.io/pypi/v/chaosllm?color=C6F432&labelColor=0b0b0c)](https://pypi.org/project/chaosllm/)
+![Python](https://img.shields.io/badge/Python-3.10%2B-0F1C26?logo=python&logoColor=E4EAE8)
+![Scenarios](https://img.shields.io/badge/scenarios-24-0B7A63?labelColor=0F1C26)
+![License](https://img.shields.io/badge/license-MIT-0B7A63?labelColor=0F1C26)
+[![PyPI](https://img.shields.io/pypi/v/chaosllm?color=0B7A63&labelColor=0F1C26)](https://pypi.org/project/chaosllm/)
 
-<img src="docs/report-before.png" alt="ChaosLLM report: a typical tutorial agent scores F" width="49%" />
+<img src="docs/report-before.png" alt="ChaosLLM report: a typical tutorial agent fails most scenarios" width="49%" />
 <img src="docs/report-after.png" alt="ChaosLLM report: the hardened agent scores A" width="49%" />
 
 </div>
@@ -60,6 +60,14 @@ breaking on free-tier 429s, retired models and dropped Gemini thought signatures
   agent that scores 100; crashes are spotted in Python, Node.js and Go apps
 - **Pull request comments**: the Action posts the score on each PR and shows if it went up or down
 - **Case studies**: my own app (93.3 → 100), plus smolagents, shell_gpt and llm ([read them](case-studies/))
+- **New in 0.3, fix what breaks**: `chaosllm scan` points at the exact lines that make an AI app fragile,
+  `chaosllm fix` writes a ready-to-paste prompt for your coding agent (or, with `--apply`, lets a model write the
+  patch and keeps it only if it is proven), `chaosllm verify` proves a fix before you merge it, and
+  `chaosllm cost` shows what each failure costs a month
+- **`chaosllm agent`**: an MCP server, so Claude Code, Cursor or Codex can scan, chaos-test, fix and verify in a
+  loop on their own
+- **ResilienceBench**: 15 small projects with one planted bug each and a hidden check, to measure how well a
+  model fixes resilience bugs (`chaosllm bench`)
 
 ## Quick start
 
@@ -82,7 +90,7 @@ No API key and no internet are needed: by default the proxy answers with a built
 tools and replies, so runs are **free, fast and repeatable**.
 
 ```text
-ChaosLLM 0.2.0  ·  16 scenarios (+ MCP ones if your app uses chaosllm mcp)  ·  mode mock  ·  timeout 60s each
+ChaosLLM 0.3.0  ·  16 scenarios (+ MCP ones if your app uses chaosllm mcp)  ·  mode mock  ·  timeout 60s each
 Target: python examples/tutorial_agent.py
 
 ✔ baseline: app works through the proxy
@@ -117,6 +125,76 @@ already had retries and model fallback. It found **two real bugs**: a retired mo
 instead of falling back (the same failure that hit production when `gemini-2.5-flash` was retired), and an empty
 `choices` list crashed the client. Score: **93.3 → 100** after the fixes.
 [Read the case study](case-studies/README.md).
+
+## Fix what breaks (new in 0.3)
+
+A score tells you *that* the app breaks. These commands tell you *where*, write the fix, and prove it.
+
+```bash
+chaosllm scan .                                   # the exact lines, no code is run
+chaosllm run "python agent.py" -o report.json     # what really breaks
+chaosllm fix . -r report.json --app "python agent.py" --test "pytest -q" --html FIXES.html
+chaosllm verify --before report.json --app "python agent.py" --test "pytest -q" --evidence PR-EVIDENCE.md
+chaosllm cost report.json --tasks-per-day 5000 --cost-per-call 0.004
+```
+
+**`scan`** reads your Python code (it never imports or runs it) and finds the patterns behind real outages:
+
+| Rule | What it catches | Scenarios that expose it |
+|---|---|---|
+| `timeout` | an OpenAI, Anthropic, Groq, Gemini or LiteLLM client with no timeout (the SDK default is 10 minutes) | hang, slow_model |
+| `requests_timeout` | `requests` calls with no timeout in AI code: the AI API or a tool's web call | hang, mcp_hang |
+| `empty_choices` | `choices[0]` / `candidates[0]` read without checking the list | no_choices, empty_reply |
+| `tool_json` | `json.loads(...arguments)` with no try/except | malformed_tool_args |
+| `unknown_tool` | `TOOLS[call.function.name]` with no check for made-up tool names | unknown_tool |
+| `bounded_retry` | tenacity `@retry` with no `stop=`, backoff with no limit | full_outage, server_flaky |
+| `selective_retry` | retrying every exception, including 400s that can never succeed | context_overflow, model_retired |
+| `quota_no_retry` | retrying `RateLimitError` without telling an empty account apart | quota_exhausted |
+| `own_retry` | `max_retries=0` and no retry anywhere | rate_limit_burst, server_flaky |
+
+Silence a line with `# chaosllm: ignore` (or `# chaosllm: ignore[timeout]`). `--fail-on-findings` makes it a CI
+check. Tests, examples and virtual environments are skipped unless you ask for them.
+
+<img src="docs/fixes-page.png" alt="FIXES.html: each problem with its file, line, code and a Copy prompt button" width="70%" />
+
+**`fix`** links findings to a chaos report: a finding is *confirmed* when a failing scenario points at its file.
+It writes `FIX-PROMPTS.md` (and `FIXES.html` with a Copy button per item): one prompt per problem for Claude Code,
+Cursor, Copilot or Codex, with the file and line, the known fix, the rules (smallest change, no new dependencies,
+a regression test that doesn't call a real API) and the checks the agent must pass before it is done. It needs no
+API key.
+
+**`fix --apply`** lets a model write the patch. It uses your `GEMINI_API_KEY` or `GROQ_API_KEY` (free tiers work),
+or any OpenAI-compatible API with `--base-url` and `--model`. Each attempt runs in a throwaway git worktree and is
+kept only if the new test fails on the old code, passes on the new code, and the whole test suite passes (and, for
+confirmed findings, the chaos scenarios improve with no regressions). Bad attempts go back to the model with the
+reason, three tries at most. Verified fixes land in `.chaosllm/fixes/` as a `.patch` and a `.PR.md`. Nothing is
+pushed and your files are never touched.
+
+**`verify`** runs your tests and the same scenarios again. It passes only if the tests pass, a failing scenario now
+passes and nothing that passed before fails now, and it writes the before and after table for the pull request.
+
+**`cost`** turns a report into money and time: extra calls per incident, how long users wait (a hang counts the
+SDK's real 10 minutes, not the test timeout), tasks lost, with every assumption printed.
+
+### Let your coding agent do the loop
+
+```bash
+claude mcp add chaosllm -- chaosllm agent
+```
+
+`chaosllm agent` is an MCP server with five tools: `scan`, `chaos_run`, `fix_prompts`, `verify` and
+`list_scenarios`. Ask your agent to "make this app survive API failures" and it can run the whole loop itself,
+stopping only when `verify` says verified.
+
+### ResilienceBench
+
+```bash
+chaosllm bench --provider gemini -o bench.md
+```
+
+15 small projects, each with one planted bug from the table above and a **hidden check** the fixer never sees.
+For each case it reports whether `scan` found the bug, whether the fixer's own checks passed, and whether the patch
+is really correct. Run it with different models to compare them on the same bugs.
 
 ## Scenarios
 
@@ -412,17 +490,23 @@ flowchart LR
 - `badge.py`, `initcmd.py`, `dashboard.py`: the score badge, `chaosllm init` and the live dashboard page
 - `action.yml` and `npm/`: the GitHub Action and the `npx` launcher
 - `mcp_proxy.py`: the MCP stdio proxy (`chaosllm mcp`); `prcomment.py`: the pull request comment
+- `fix/`: `finders.py` (the static scan), `recipes.py` (the known fix for each rule), `prompts.py` (fix prompts),
+  `patcher.py` and `llm.py` (verified automatic fixes), `verify.py`, `cost.py`, `html.py` (FIXES.html),
+  `agent_server.py` (`chaosllm agent`) and `bench.py` (ResilienceBench)
 
 ## Roadmap
 
 - MCP servers over HTTP (streamable HTTP), next to stdio
-- More case studies on popular open source agents, with fixes sent upstream
+- Record and replay your app's real traffic, so the chaos runs use your own conversations
+- Agent tools over HTTP and RAG search (empty or wrong results, slow vector search) as scenarios
+- A resilience contract (`chaosllm.yaml`) checked on every pull request
+- More case studies on popular open source agents, with verified fixes sent upstream
 
 ## Development
 
 ```bash
 pip install -e ".[dev]"
-pytest          # 113 tests
+pytest          # 166 tests
 ruff check .
 ```
 
