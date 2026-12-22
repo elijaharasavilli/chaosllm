@@ -2,6 +2,10 @@
 
 # ChaosLLM
 
+<a href="https://elijaharasavilli.github.io/chaosllm/"><img src="docs/site/og.png" alt="A sheet of agent code hits a wall marked 429 and shatters. Your AI app works. Until the API doesn't." width="100%" /></a>
+
+### [See the crash tests live](https://elijaharasavilli.github.io/chaosllm/)
+
 **Chaos testing for LLM apps and AI agents, and the fixes that go with it.**
 Find out how your app behaves when the AI API rate-limits you, goes down, hangs, or returns broken tool calls,
 and when its MCP tools fail, *before* your users find out. Then find the exact line, fix it, and prove the fix.
@@ -502,11 +506,23 @@ flowchart LR
 - A resilience contract (`chaosllm.yaml`) checked on every pull request
 - More case studies on popular open source agents, with verified fixes sent upstream
 
+## The website
+
+[elijaharasavilli.github.io/chaosllm](https://elijaharasavilli.github.io/chaosllm/) is plain HTML, CSS and JavaScript in
+[`docs/`](docs/), with no build step and no libraries. GitHub Pages serves it. To work on it:
+
+```bash
+python -m http.server 8000 --directory docs     # open http://localhost:8000
+node --test tests/site.test.mjs                 # the crash maths
+```
+
+The code, line numbers and test names on the page are checked against this repository by `tests/test_site.py`.
+
 ## Development
 
 ```bash
 pip install -e ".[dev]"
-pytest          # 166 tests
+pytest          # 172 tests
 ruff check .
 ```
 

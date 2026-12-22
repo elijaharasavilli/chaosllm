@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChaosLLM: crash tests for AI apps</title>
+<meta name="description" content="ChaosLLM crashes your AI app before your users do: rate limits, outages, hangs and broken tool calls. Then it shows you the line to fix. Free and open source.">
+<meta name="theme-color" content="#f3f5f4">
+<link rel="canonical" href="https://elijaharasavilli.github.io/chaosllm/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://elijaharasavilli.github.io/chaosllm/">
+<meta property="og:title" content="ChaosLLM: crash tests for AI apps">
+<meta property="og:description" content="Your AI app works. Until the API doesn't. Crash it before your users do.">
+<meta property="og:image" content="https://elijaharasavilli.github.io/chaosllm/site/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="site/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="site/fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site/style.css">
+<script type="module" src="site/page.js"></script>
+<noscript><style>canvas, .track, .run, .picks { display: none !important; } .hero { padding-bottom: 60px; }</style></noscript>
+</head>
+<body>
+<a class="skip" href="#tests">Skip to the crash tests</a>
+<header class="wrap top">
+<a class="logo" href="./"><svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg>ChaosLLM</a>
+<nav aria-label="Main"><a href="#tests">24 crash tests</a><a href="#fix">Fix it</a><a href="#proof">Real bugs</a><a class="solid" href="https://github.com/elijaharasavilli/chaosllm">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+<div class="wrap">
+<h1>Your AI app works. <span>Until the API <em>doesn't.</em></span></h1>
+<div class="intro">
+<p>Car makers crash their cars before they sell them. ChaosLLM crashes your AI app before your users do: rate limits, outages, hangs, broken tool calls. Then it shows you the line to fix.</p>
+<div><div class="cmd"><code>pip install chaosllm</code><button type="button">Copy</button></div><small>Free and open source. No API key needed.</small></div>
+</div>
+</div>
+<canvas id="crash" role="img" aria-label="A sheet of agent code hits a wall marked 429 and shatters. Result: crashed, 2.7 s."></canvas>
+<div class="track" aria-hidden="true"></div>
+<div class="wrap run" aria-live="polite">
+<p><svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg><b>0.0 s</b><span id="at-start">the API answers 429</span></p>
+<p id="at-mid"><svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg><b>3 tries</b><span>3 times 429, and it gives up</span></p>
+<p id="at-end" data-verdict="crashed"><svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg><b>2.7 s</b><span>crashed</span></p>
+</div>
+<div class="wrap picks" role="group" aria-label="Pick a failure"><span>Pick another wall:</span>
+<button type="button" class="pick" aria-pressed="true" data-code="429" data-error="rate_limit_exceeded" data-lines="30,31" data-verdict="crashed" data-calls="3 tries" data-mid="3 times 429, and it gives up" data-time="2.7 s" data-start="the API answers 429">Rate limit</button>
+<button type="button" class="pick" aria-pressed="false" data-code="503" data-error="The model is overloaded" data-lines="30,31" data-verdict="recovered" data-calls="4 calls" data-mid="every other call fails, so it tries again" data-time="1.6 s" data-start="the API answers 503">Flaky server</button>
+<button type="button" class="pick" aria-pressed="false" data-code="hang" data-error="no answer at all" data-lines="30,31" data-verdict="hung" data-calls="1 call" data-mid="still waiting" data-time="15 s" data-start="the API goes silent">Hang</button>
+<button type="button" class="pick" aria-pressed="false" data-code="404" data-error="model_not_found" data-lines="30,31" data-verdict="crashed" data-calls="1 call" data-mid="the model was retired" data-time="0.7 s" data-start="the API answers 404">Retired model</button>
+<button type="button" class="pick" aria-pressed="false" data-code="{&quot;st…" data-error="JSONDecodeError" data-lines="38" data-verdict="crashed" data-calls="1 call" data-mid="the tool call was cut off" data-time="0.7 s" data-start="the API answers 200">Broken tool call</button>
+<button type="button" class="pick" aria-pressed="false" data-code="?()" data-error="KeyError: &#x27;delete_all_records&#x27;" data-lines="39" data-verdict="crashed" data-calls="1 call" data-mid="the AI asked for a tool that does not exist" data-time="0.7 s" data-start="the API answers 200">Made-up tool</button>
+</div>
+</section>
+
+<section id="tests" class="tests">
+<div class="wrap">
+<h2>24 ways <br>to crash it.</h2>
+<p class="lead">Real results from two small agents, written the way most tutorials teach. 16 failures of the AI API, then 8 failures of MCP tools. One at a time, with a fake AI, so it costs nothing.</p>
+<ul class="shots">
+<li><button type="button" class="shot" data-code="429" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Rate-limit burst</span><small>crashed, 2.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="503" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>Flaky server</span><small>recovered, 1.6 s</small></button></li>
+<li><button type="button" class="shot" data-code="500" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>One-off 500</span><small>recovered, 1.0 s</small></button></li>
+<li><button type="button" class="shot" data-code="+4 s" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>Slow model</span><small>recovered, 8.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="…" data-verdict="hung"><canvas aria-hidden="true"></canvas><span>Hung request</span><small>hung, killed at 15 s</small></button></li>
+<li><button type="button" class="shot" data-code="cut" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>Dropped connection</span><small>recovered, 1.2 s</small></button></li>
+<li><button type="button" class="shot" data-code="404" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Model retired</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="{&quot;st…" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Broken tool-call JSON</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="?()" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Hallucinated tool</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="&quot; &quot;" data-verdict="wrong output"><canvas aria-hidden="true"></canvas><span>Empty reply</span><small>wrong output, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="[ ]" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Empty choices list</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="▌" data-verdict="not triggered"><canvas aria-hidden="true"></canvas><span>Stream cut mid-answer</span><small>not triggered</small></button></li>
+<li><button type="button" class="shot" data-code="400" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Context too long</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="$0" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Quota exhausted</span><small>crashed, 2.1 s</small></button></li>
+<li><button type="button" class="shot" data-code="503" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Full outage</span><small>crashed, 2.2 s</small></button></li>
+<li><button type="button" class="shot" data-code="mix" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>Chaos monkey</span><small>recovered, 1.6 s</small></button></li>
+<li><button type="button" class="shot" data-code="+4 s" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>MCP: slow tool</span><small>recovered, 6.3 s</small></button></li>
+<li><button type="button" class="shot" data-code="err" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: tool returns an error</span><small>crashed, 2.2 s</small></button></li>
+<li><button type="button" class="shot" data-code="-32603" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: protocol error</span><small>crashed, 2.2 s</small></button></li>
+<li><button type="button" class="shot" data-code="…" data-verdict="hung"><canvas aria-hidden="true"></canvas><span>MCP: hung tool</span><small>hung, killed at 15 s</small></button></li>
+<li><button type="button" class="shot" data-code="1 MB" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: huge tool result</span><small>crashed, 2.4 s</small></button></li>
+<li><button type="button" class="shot" data-code="{ cut" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: garbled tool result</span><small>crashed, 2.5 s</small></button></li>
+<li><button type="button" class="shot" data-code="_v2" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: tools renamed mid-run</span><small>crashed, 2.1 s</small></button></li>
+<li><button type="button" class="shot" data-code="exit" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: server crashes</span><small>crashed, 2.1 s</small></button></li>
+</ul>
+</div>
+</section>
+
+<section class="versus" aria-label="Before and after">
+<div id="bad"><div><p>The tutorial agent</p><strong>33.3</strong><span>out of 100, grade F. 5 of 15 passed.</span></div><canvas aria-hidden="true"></canvas></div>
+<div id="good"><div><p>The same agent, fixed</p><strong>100</strong><span>out of 100, grade A. 16 of 16 passed.</span></div><canvas aria-hidden="true"></canvas></div>
+<script type="text/plain" id="robust-code">def call_model(messages: list, model_idx: list) -> dict:
+    """One model turn with retries. Streams, and rebuilds the message from the chunks."""
+    for attempt in range(MAX_ATTEMPTS):
+        model = MODELS[model_idx[0]]
+        try:
+            stream = client.chat.completions.create(model=model, messages=messages, tools=TOOLS, stream=True)
+            return read_stream(stream)
+        except (openai.APIError, ConnectionError, ValueError) as e:
+            recover(e, attempt, model_idx)</script>
+</section>
+
+<section id="fix" class="fix">
+<div class="wrap">
+<h2>It finds the line <br>that broke.</h2>
+<div class="lines">
+<div class="sheet"><p>examples/tutorial_agent.py</p><ol id="code" start="25" tabindex="0" aria-label="Code of the tutorial agent, lines 25 to 40"><li></li><li class="bad">client = OpenAI(base_url=os.environ.get(<s>"OPENAI_BASE_URL"</s>), api_key=os.environ.get(<s>"OPENAI_API_KEY"</s>, <s>"x"</s>))</li><li>messages = [{<s>"role"</s>: <s>"user"</s>, <s>"content"</s>: <s>"What is the population of Kerala?"</s>}]</li><li></li><li><b>while</b> True:</li><li>    reply = client.chat.completions.create(model=os.environ.get(<s>"AGENT_MODEL"</s>, <s>"gpt-4o-mini"</s>),</li><li>                                           messages=messages, tools=TOOLS)</li><li class="bad">    msg = reply.choices[0].message</li><li>    <b>if</b> <b>not</b> msg.tool_calls:</li><li>        print(<s>"ANSWER:"</s>, msg.content)</li><li>        <b>break</b></li><li>    messages.append(msg.model_dump(exclude_none=True))</li><li>    <b>for</b> call <b>in</b> msg.tool_calls:</li><li class="bad">        args = json.loads(call.function.arguments)</li><li>        result = {<s>"lookup_population"</s>: lookup_population}[call.function.name](**args)</li><li>        messages.append({<s>"role"</s>: <s>"tool"</s>, <s>"tool_call_id"</s>: call.id, <s>"content"</s>: result})</li></ol></div>
+<ol class="notes">
+<li><h3><svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg>No timeout</h3><p>Line 26. If the server goes silent, your user waits 10 minutes.</p><code>+ timeout=20</code></li>
+<li><h3><svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg>No check for an empty reply</h3><p>Line 32. An empty list crashes the app with an IndexError.</p><code>+ if not reply.choices: retry</code></li>
+<li><h3><svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg>Broken JSON is not caught</h3><p>Line 38. Tool arguments that are cut off crash the agent.</p><code>+ except json.JSONDecodeError:</code></li>
+</ol>
+</div>
+<div class="prove">
+<div>
+<h3 class="mid">Then it proves <br>the fix.</h3>
+<dl>
+<dt><code>chaosllm scan .</code></dt><dd>Finds the exact lines. It never runs your code.</dd>
+<dt><code>chaosllm fix .</code></dt><dd>Writes a prompt for Claude Code, Cursor, Copilot or Codex. No API key needed.</dd>
+<dt><code>chaosllm verify</code></dt><dd>Crashes the app again. It passes only if the failures are fixed and nothing else broke.</dd>
+</dl>
+</div>
+<div class="report">
+<h3>Crash test report<svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg></h3>
+<table>
+<thead><tr><th scope="col">Test</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+<tbody>
+<tr><th scope="row">Rate-limit burst</th><td>crashed</td><td>recovered</td></tr>
+<tr><th scope="row">Hung request</th><td>hung</td><td>recovered</td></tr>
+<tr><th scope="row">Model retired</th><td>crashed</td><td>recovered</td></tr>
+<tr><th scope="row">Broken tool-call JSON</th><td>crashed</td><td>recovered</td></tr>
+<tr><th scope="row">Hallucinated tool</th><td>crashed</td><td>recovered</td></tr>
+<tr><th scope="row">Empty reply</th><td>wrong output</td><td>recovered</td></tr>
+<tr><th scope="row">Empty choices list</th><td>crashed</td><td>recovered</td></tr>
+<tr><th scope="row">Context too long</th><td>crashed</td><td>failed gracefully</td></tr>
+<tr><th scope="row">Quota exhausted</th><td>crashed</td><td>failed gracefully</td></tr>
+<tr><th scope="row">Full outage</th><td>crashed</td><td>failed gracefully</td></tr>
+</tbody>
+</table>
+<p><span>10 fixed.<br>Nothing else broke.</span><b><i>33.3</i> <svg viewBox="0 0 48 24" role="img" aria-label="to"><path d="M0 12H44M34 3l10 9-10 9" fill="none" stroke="currentColor" stroke-width="4"/></svg> <u>100</u></b></p>
+</div>
+</div>
+</div>
+</section>
+
+<section id="proof" class="proof">
+<div class="wrap">
+<h2>It finds real bugs <br>in real apps.</h2>
+<ul>
+<li class="app" data-damage="0"><canvas aria-hidden="true"></canvas><div><h3><a href="https://github.com/elijaharasavilli/Ask-Indias-Data">Ask India's Data</a></h3><span>My own live app</span><p>Two real bugs that my tests had missed. Both are fixed.</p></div><strong class="good"><i>93.3 <span class="to">to</span></i> 100</strong></li>
+<li class="app" data-damage="0.35"><canvas aria-hidden="true"></canvas><div><h3><a href="https://github.com/simonw/llm">llm</a></h3><span>by Simon Willison</span><p>Clean error messages. But there was no way to set a timeout.</p></div><strong class="">85.7</strong></li>
+<li class="app" data-damage="0.8"><canvas aria-hidden="true"></canvas><div><h3><a href="https://github.com/TheR1D/shell_gpt">shell_gpt</a></h3><span>by TheR1D</span><p>Every API error ends in a full Python traceback.</p></div><strong class="poor">57.1</strong></li>
+<li class="app" data-damage="0.95"><canvas aria-hidden="true"></canvas><div><h3><a href="https://github.com/huggingface/smolagents">smolagents</a></h3><span>by Hugging Face</span><p>Out of credits, it kept retrying for minutes. <a href="https://github.com/huggingface/smolagents/issues/3441">I reported it</a> and the maintainers fixed it.</p></div><strong class="poor">53.3</strong></li>
+</ul>
+<p class="fine">Tested on 11 December 2026, 16 tests each, with every tool's default settings. <a href="https://github.com/elijaharasavilli/chaosllm/blob/main/case-studies/README.md">How to read these scores</a></p>
+</div>
+</section>
+
+<section class="works wrap">
+<h2>OpenAI, Claude, Gemini, <br>Azure and MCP.</h2>
+<p>You don't change your code. ChaosLLM sits between your app and the AI, and each API fails with its own real errors. It also runs in pytest and on every pull request, as a GitHub Action.</p>
+</section>
+
+<section class="end">
+<div class="wrap">
+<div><h2>Crash it <br>before your <br>users <em>do.</em></h2><div class="cmd"><code>pip install chaosllm</code><button type="button">Copy</button></div><p><code>npx chaosllm</code> for JavaScript</p></div>
+<canvas id="last" aria-hidden="true"></canvas>
+</div>
+<footer class="wrap"><span>Made by Elijah Arasavilli. MIT licence.</span><nav aria-label="Links"><a href="https://github.com/elijaharasavilli/chaosllm">GitHub</a><a href="https://pypi.org/project/chaosllm/">PyPI</a><a href="https://www.npmjs.com/package/chaosllm">npm</a><a href="https://github.com/elijaharasavilli/chaosllm/blob/main/case-studies/README.md">Case studies</a></nav></footer>
+</section>
+</main>
+</body>
+</html>

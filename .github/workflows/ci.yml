@@ -21,6 +21,8 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest
+      - name: Website crash maths
+        run: node --test tests/site.test.mjs
       - name: Chaos-test the hardened example agents (each must score 100)
         run: |
           chaosllm run "python examples/robust_agent.py" --expect "ANSWER: \w" --fail-under 100 -o chaos-report.html

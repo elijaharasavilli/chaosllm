@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: the website
+
+- https://elijaharasavilli.github.io/chaosllm/ : a sheet of real agent code crashes into each API failure. Plain
+  HTML, CSS and JavaScript in `docs/`, no build step. `tests/test_site.py` keeps its code, line numbers and
+  scenario names equal to the ones in this repository.
+
 ## Unreleased: cleaner code (no behaviour change)
 
 Found with RepoRound's review of this repo (84/100 before, 98 after).
