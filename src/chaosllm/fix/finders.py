@@ -173,57 +173,54 @@ class _Scanner(ast.NodeVisitor):
         name = _name(node.func)
         dotted = _dotted(node.func)
         kw = _kwargs(node)
+        if name in CLIENTS:
+            self._check_sdk_client(node, name, kw)
+        self._check_other_timeouts(node, name, dotted, kw)
+        self._check_tool_json(node, dotted)
+        self._check_retry_config(node, name, dotted)
+        self.generic_visit(node)
 
-        # timeout: AI SDK client without a timeout
-        if name in CLIENTS and _has_star_kwargs(node) and not (kw & set(CLIENTS[name])) and \
-                "timeout" not in self._scope_source():
-            self._add("timeout", node,
-                      f"{name}(**...) gets its settings from a dict, but nothing in this function sets a "
-                      "timeout, so a silent server blocks for the SDK default (600 s for OpenAI/Anthropic).",
-                      confidence="medium")
-        if name in CLIENTS and not (_has_star_kwargs(node)) and not (kw & set(CLIENTS[name])):
+    def _check_sdk_client(self, node: ast.Call, name: str, kw: set[str]) -> None:
+        """An AI SDK client without a timeout, or with its own retries turned off and nothing instead."""
+        no_timeout = not (kw & set(CLIENTS[name]))
+        if _has_star_kwargs(node):
+            if no_timeout and "timeout" not in self._scope_source():
+                self._add("timeout", node,
+                          f"{name}(**...) gets its settings from a dict, but nothing in this function sets a "
+                          "timeout, so a silent server blocks for the SDK default (600 s for OpenAI/Anthropic).",
+                          confidence="medium")
+        elif no_timeout:
             self._add("timeout", node,
                       f"{name}(...) is created without timeout=, so a silent server blocks for the SDK "
                       "default (600 s for OpenAI/Anthropic) and is then retried.")
-            if "max_retries" in kw and self._kw_value(node, "max_retries") == 0 and \
-                    not self.has_tenacity_or_backoff:
-                self._add("own_retry", node, f"{name}(max_retries=0) turns off the SDK retries and this file "
-                          "has no retry of its own, so one 429 or 503 fails the task.", confidence="medium")
-        elif name in CLIENTS and "max_retries" in kw and self._kw_value(node, "max_retries") == 0 and \
-                not self.has_tenacity_or_backoff:
+        if "max_retries" in kw and self._kw_value(node, "max_retries") == 0 and not self.has_tenacity_or_backoff:
             self._add("own_retry", node, f"{name}(max_retries=0) turns off the SDK retries and this file has "
                       "no retry of its own, so one 429 or 503 fails the task.", confidence="medium")
 
-        # google-genai client: timeout lives in http_options
-        if dotted.endswith("genai.Client") and "http_options" not in kw and not _has_star_kwargs(node):
+    def _check_other_timeouts(self, node: ast.Call, name: str, dotted: str, kw: set[str]) -> None:
+        """google-genai, LiteLLM and raw HTTP calls to an AI API without a timeout."""
+        if _has_star_kwargs(node):
+            return
+        if dotted.endswith("genai.Client") and "http_options" not in kw:
             self._add("timeout", node, "genai.Client(...) without http_options=HttpOptions(timeout=...) "
                       "waits as long as the connection stays open.", confidence="medium")
-
-        # litellm.completion without timeout
-        if name in LITELLM_CALLS and dotted.startswith("litellm") and "timeout" not in kw and \
-                "request_timeout" not in kw and not _has_star_kwargs(node):
+        if name in LITELLM_CALLS and dotted.startswith("litellm") and not kw & {"timeout", "request_timeout"}:
             self._add("timeout", node, f"{dotted}(...) has no timeout=, so a hung provider blocks for "
                       "LiteLLM's default (600 s).")
+        # httpx has a 5 s default; requests has none
+        if self.ai_file and dotted in {"requests.post", "requests.get", "requests.request"} and "timeout" not in kw:
+            self._add("requests_timeout", node, f"{dotted}(...) has no timeout, so the agent waits "
+                      "forever if that server (an AI API or a tool's web service) stops answering.")
 
-        # raw HTTP to an AI API without timeout
-        if self.ai_file and dotted in {"requests.post", "requests.get", "requests.request",
-                                        "httpx.post", "httpx.get"} and "timeout" not in kw \
-                and not _has_star_kwargs(node):
-            if dotted.startswith("requests"):  # httpx has a 5 s default, requests has none
-                self._add("requests_timeout", node, f"{dotted}(...) has no timeout, so the agent waits "
-                          "forever if that server (an AI API or a tool's web service) stops answering.")
-
-        # tool-call JSON parsed without a guard
-        if dotted in {"json.loads", "loads"} and node.args:
-            arg_src = ast.unparse(node.args[0])
-            if re.search(r"argument", arg_src) and not re.search(r"\brow\b|_row\b|record|\bdb\b", arg_src) and \
-                    not self._inside_try_catching({"JSONDecodeError", "ValueError", "Exception",
-                                                   "BaseException"}):
-                self._add("tool_json", node, f"json.loads({arg_src}) has no try/except, so cut-off or "
-                          "invalid tool arguments from the model crash the agent.")
-
-        self._check_retry_config(node, name, dotted)
-        self.generic_visit(node)
+    def _check_tool_json(self, node: ast.Call, dotted: str) -> None:
+        """Tool-call arguments from the model parsed with json.loads and no try/except."""
+        if dotted not in {"json.loads", "loads"} or not node.args:
+            return
+        arg_src = ast.unparse(node.args[0])
+        if re.search(r"argument", arg_src) and not re.search(r"\brow\b|_row\b|record|\bdb\b", arg_src) and \
+                not self._inside_try_catching({"JSONDecodeError", "ValueError", "Exception", "BaseException"}):
+            self._add("tool_json", node, f"json.loads({arg_src}) has no try/except, so cut-off or "
+                      "invalid tool arguments from the model crash the agent.")
 
     @staticmethod
     def _kw_value(node: ast.Call, key: str):

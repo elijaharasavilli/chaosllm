@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased: cleaner code (no behaviour change)
+
+Found with RepoRound's review of this repo (84/100 before, 98 after).
+
+- Every function is now under 60 lines and under ruff's complexity limit of 10: `cmd_run`, `grade`,
+  `run_command`, the Claude and Gemini request readers, the proxy's answer, the MCP fault switch, the scanner's
+  call checks, the fixer's model call, `fix_finding`, the PR comment and the text report were split into small,
+  named steps.
+- `run_command` takes its settings as a `RunConfig` (or the same keywords as before, so old code still works).
+  A misspelt setting is now an error instead of being ignored.
+- The command line's arguments moved to `cli_args.py`; Claude and Gemini request helpers to `native.py`.
+- The Claude and Gemini formats share one message builder instead of two copies.
+- Windows colours are turned on with a console call instead of `os.system("")`.
+- Seeded chaos and backoff jitter are marked as not security related.
+
 ## 0.3.0 (Dec 2026): fix what breaks
 
 ### Find, fix and prove

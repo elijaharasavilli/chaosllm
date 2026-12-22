@@ -31,8 +31,22 @@ def _color_ok(stream=None) -> bool:
     if os.environ.get("NO_COLOR"):
         return False
     if os.name == "nt":
-        os.system("")  # turns on ANSI colours in Windows terminals
+        _windows_ansi()
     return hasattr(stream, "isatty") and stream.isatty()
+
+
+def _windows_ansi() -> None:
+    """Turn on ANSI colours in the Windows console (no shell needed)."""
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.GetStdHandle(-11)  # standard output
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    except (AttributeError, OSError):
+        pass
 
 
 def _c(text: str, code: str, on: bool) -> str:
@@ -67,26 +81,17 @@ def line(r: ScenarioResult, color: bool = False) -> str:
     return _c(head, verdict_color(r), color)
 
 
-def to_text(rep: Report, color: bool | None = None) -> str:
-    color = _color_ok() if color is None else color
+def _aborted_text(rep: Report, color: bool) -> str:
+    out = [_c("✘ Baseline failed: " + rep.aborted, "31", color)]
+    if rep.baseline and rep.baseline.stderr_tail:
+        out.append("\n--- app stderr (last lines) ---\n" + rep.baseline.stderr_tail)
+    if rep.baseline and rep.baseline.stdout_tail:
+        out.append("\n--- app stdout (last lines) ---\n" + rep.baseline.stdout_tail)
+    return "\n".join(out)
+
+
+def _usage_lines(rep: Report, color: bool) -> list[str]:
     out = []
-    if rep.aborted:
-        out.append(_c("✘ Baseline failed: " + rep.aborted, "31", color))
-        if rep.baseline:
-            if rep.baseline.stderr_tail:
-                out.append("\n--- app stderr (last lines) ---\n" + rep.baseline.stderr_tail)
-            if rep.baseline.stdout_tail:
-                out.append("\n--- app stdout (last lines) ---\n" + rep.baseline.stdout_tail)
-        return "\n".join(out)
-    for r in rep.results:
-        out.append(line(r, color))
-    failed = [r for r in rep.results if r.counted and not r.passed]
-    if failed:
-        out.append("")
-        out.append(_c("How to fix", "1", color))
-        for r in failed:
-            out.append(f"  • {r.title}: {r.fix}")
-    out.append("")
     if rep.apis:
         out.append(_c("API: " + ", ".join(rep.apis), "90", color))
     if rep.total_calls:
@@ -94,11 +99,28 @@ def to_text(rep: Report, color: bool | None = None) -> str:
                       f"{rep.extra_calls} more than a healthy run needs", "90", color))
     if rep.tool_calls:
         out.append(_c(f"MCP tool calls: {rep.tool_calls} total, {rep.tool_wasted} wasted", "90", color))
+    return out
+
+
+def _score_line(rep: Report, color: bool) -> str:
     skipped = len(rep.results) - len(rep.counted)
     score = f"Resilience score: {rep.score:g}/100  (grade {rep.grade})  ·  {rep.passed}/{len(rep.counted)} passed"
     if skipped:
         score += f"  ·  {skipped} not triggered"
-    out.append(_c(score, "1;32" if rep.grade in "AB" else "1;33" if rep.grade == "C" else "1;31", color))
+    return _c(score, "1;32" if rep.grade in "AB" else "1;33" if rep.grade == "C" else "1;31", color)
+
+
+def to_text(rep: Report, color: bool | None = None) -> str:
+    color = _color_ok() if color is None else color
+    if rep.aborted:
+        return _aborted_text(rep, color)
+    out = [line(r, color) for r in rep.results]
+    failed = [r for r in rep.results if r.counted and not r.passed]
+    if failed:
+        out += ["", _c("How to fix", "1", color)] + [f"  • {r.title}: {r.fix}" for r in failed]
+    out.append("")
+    out += _usage_lines(rep, color)
+    out.append(_score_line(rep, color))
     return "\n".join(out)
 
 

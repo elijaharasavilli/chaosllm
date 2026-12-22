@@ -16,6 +16,7 @@ from urllib.parse import parse_qsl, urlencode
 
 from . import mock
 from .faults import ErrorReply
+from .native import _anthropic_block, _gemini_part, _gemini_tools, _Turn
 
 
 def _sse(data: Any, event: str | None = None) -> bytes:
@@ -274,28 +275,10 @@ class AnthropicMessages(Format):
             if isinstance(content, str):
                 messages.append({"role": m.get("role"), "content": content})
                 continue
-            texts, calls, results = [], [], []
+            turn = _Turn()
             for b in content or []:
-                kind = b.get("type")
-                if kind == "text":
-                    texts.append(str(b.get("text") or ""))
-                elif kind == "tool_use":
-                    calls.append({"id": b.get("id"), "type": "function", "function": {
-                        "name": b.get("name"), "arguments": json.dumps(b.get("input") or {})}})
-                elif kind == "tool_result":
-                    out = b.get("content")
-                    if isinstance(out, list):
-                        out = " ".join(str(x.get("text") or "") for x in out if isinstance(x, dict))
-                    results.append({"role": "tool", "tool_call_id": b.get("tool_use_id"), "content": str(out)})
-            if m.get("role") == "assistant":
-                msg: dict[str, Any] = {"role": "assistant", "content": " ".join(texts) or None}
-                if calls:
-                    msg["tool_calls"] = calls
-                messages.append(msg)
-            else:
-                messages.extend(results)
-                if texts:
-                    messages.append({"role": "user", "content": " ".join(texts)})
+                _anthropic_block(b, turn)
+            turn.add_to(messages, m.get("role") == "assistant")
         tools = [{"type": "function", "function": {"name": t.get("name"), "description": t.get("description", ""),
                                                    "parameters": t.get("input_schema") or {}}}
                  for t in body.get("tools") or [] if t.get("name")]
@@ -399,18 +382,6 @@ class AnthropicMessages(Format):
 # ------------------------------------------------------------------------------------------------- Gemini
 
 
-def _lower_types(schema: Any) -> Any:
-    """Gemini schemas may say "STRING"/"OBJECT"; JSON Schema (and the mock) use lowercase."""
-    if isinstance(schema, dict):
-        out = {k: _lower_types(v) for k, v in schema.items()}
-        if isinstance(out.get("type"), str):
-            out["type"] = out["type"].lower()
-        return out
-    if isinstance(schema, list):
-        return [_lower_types(x) for x in schema]
-    return schema
-
-
 class GeminiNative(Format):
     """Gemini's native API (POST /v1beta/models/{model}:generateContent and :streamGenerateContent)."""
 
@@ -435,40 +406,15 @@ class GeminiNative(Format):
             text = " ".join(str(p.get("text") or "") for p in parts or []) if parts else str(system)
             messages.append({"role": "system", "content": text})
         for c in body.get("contents") or []:
-            texts, calls, results = [], [], []
+            turn = _Turn()
             for p in c.get("parts") or []:
-                if "text" in p:
-                    texts.append(str(p.get("text") or ""))
-                elif "functionCall" in p or "function_call" in p:
-                    fc = p.get("functionCall") or p.get("function_call") or {}
-                    calls.append({"id": fc.get("id") or f"call_{uuid.uuid4().hex[:12]}", "type": "function",
-                                  "function": {"name": fc.get("name"), "arguments": json.dumps(fc.get("args") or {})}})
-                elif "functionResponse" in p or "function_response" in p:
-                    fr = p.get("functionResponse") or p.get("function_response") or {}
-                    results.append({"role": "tool", "tool_call_id": fr.get("id") or fr.get("name"),
-                                    "content": json.dumps(fr.get("response"))})
-            if c.get("role") == "model":
-                msg: dict[str, Any] = {"role": "assistant", "content": " ".join(texts) or None}
-                if calls:
-                    msg["tool_calls"] = calls
-                messages.append(msg)
-            else:
-                messages.extend(results)
-                if texts:
-                    messages.append({"role": "user", "content": " ".join(texts)})
-        tools = []
-        for t in body.get("tools") or []:
-            for d in t.get("functionDeclarations") or t.get("function_declarations") or []:
-                params = (d.get("parametersJsonSchema") or d.get("parameters_json_schema") or d.get("parameters")
-                          or {})
-                tools.append({"type": "function", "function": {"name": d.get("name"),
-                                                               "description": d.get("description", ""),
-                                                               "parameters": _lower_types(params)}})
+                _gemini_part(p, turn)
+            turn.add_to(messages, c.get("role") == "model")
         mode = (((body.get("toolConfig") or body.get("tool_config") or {}).get("functionCallingConfig") or {})
                 .get("mode") or "").upper()
         choice = {"ANY": "required", "NONE": "none"}.get(mode)
-        return {"model": self.model_of(path), "messages": messages, "tools": tools, "tool_choice": choice,
-                "stream": self.is_stream(body, path, query)}
+        return {"model": self.model_of(path), "messages": messages, "tools": _gemini_tools(body),
+                "tool_choice": choice, "stream": self.is_stream(body, path, query)}
 
     def _response(self, chat: dict[str, Any], parts: list[dict[str, Any]], finish: str | None,
                   usage: bool = True) -> dict[str, Any]:

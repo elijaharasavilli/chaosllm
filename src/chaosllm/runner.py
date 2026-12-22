@@ -159,64 +159,70 @@ class Outcome:
     error: str = ""
 
 
-def grade(scenario: Scenario | None, outcome: Outcome, stats: Stats, expect_output: str | None,
-          seconds: float, mcp: dict[str, Any] | None = None) -> ScenarioResult:
-    expect = scenario.expect if scenario else RECOVER
-    checks: list[Check] = []
+def _verdict(outcome: Outcome, expect_output: str | None) -> str:
+    """How the run ended, before checking whether the fault was even triggered."""
     if not outcome.finished:
-        verdict = HUNG
-    elif outcome.success:
+        return HUNG
+    if outcome.success:
         if expect_output and not re.search(expect_output, outcome.stdout, re.I | re.M):
-            verdict = WRONG_OUTPUT
-        else:
-            verdict = RECOVERED
-    elif outcome.crashed:
-        verdict = CRASHED
-    else:
-        verdict = GRACEFUL_FAIL
+            return WRONG_OUTPUT
+        return RECOVERED
+    return CRASHED if outcome.crashed else GRACEFUL_FAIL
 
-    is_mcp = scenario is not None and scenario.layer == "mcp"
-    fired = (mcp or {}).get("faults_injected", 0) if is_mcp else stats.faults_injected
-    if scenario is not None and fired == 0 and verdict != HUNG:
-        verdict = NOT_TRIGGERED
 
-    if scenario is not None and scenario.max_requests is not None:
-        ok = stats.requests <= scenario.max_requests
-        checks.append(Check("no hammering", ok,
+def _checks(scenario: Scenario, stats: Stats, verdict: str, mcp: dict[str, Any] | None) -> list[Check]:
+    """Extra behaviour checks a scenario asks for: no hammering, cutting huge results, honouring Retry-After."""
+    checks: list[Check] = []
+    if scenario.max_requests is not None:
+        checks.append(Check("no hammering", stats.requests <= scenario.max_requests,
                             f"{stats.requests} requests (limit {scenario.max_requests})"))
-    if scenario is not None and scenario.max_tool_calls is not None and mcp:
+    if scenario.max_tool_calls is not None and mcp:
         n = mcp.get("tool_calls", 0)
         checks.append(Check("no hammering the tool", n <= scenario.max_tool_calls,
                             f"{n} tool calls (limit {scenario.max_tool_calls})"))
-    if scenario is not None and scenario.max_request_bytes is not None and verdict != NOT_TRIGGERED:
+    if scenario.max_request_bytes is not None and verdict != NOT_TRIGGERED:
         big = stats.max_request_bytes
         checks.append(Check("cuts huge tool results", big <= scenario.max_request_bytes,
                             f"largest request to the model was {big:,} bytes (limit {scenario.max_request_bytes:,})"))
-    if scenario is not None and scenario.check_retry_after and stats.retry_after_given:
+    if scenario.check_retry_after and stats.retry_after_given:
         ok = stats.retry_after_respected == stats.retry_after_given
         checks.append(Check("respects Retry-After", ok,
                             f"waited long enough after {stats.retry_after_respected}/{stats.retry_after_given} "
                             "rate-limit replies"))
+    return checks
 
+
+def _points(verdict: str, expect: str, checks: list[Check]) -> float:
+    """1 for a full pass, 0.5 for failing gracefully where recovery was expected; halved if a check failed."""
     if verdict == RECOVERED:
         points = 1.0
     elif verdict == GRACEFUL_FAIL:
         points = 1.0 if expect == GRACEFUL else 0.5
     else:
         points = 0.0
-    checks_ok = all(c.ok for c in checks)
-    if not checks_ok and points:
+    if points and not all(c.ok for c in checks):
         points = round(points / 2, 2)
-    passed = verdict != NOT_TRIGGERED and points == 1.0
+    return points
 
+
+def grade(scenario: Scenario | None, outcome: Outcome, stats: Stats, expect_output: str | None,
+          seconds: float, mcp: dict[str, Any] | None = None) -> ScenarioResult:
+    expect = scenario.expect if scenario else RECOVER
+    verdict = _verdict(outcome, expect_output)
+    is_mcp = scenario is not None and scenario.layer == "mcp"
+    fired = (mcp or {}).get("faults_injected", 0) if is_mcp else stats.faults_injected
+    if scenario is not None and fired == 0 and verdict != HUNG:
+        verdict = NOT_TRIGGERED
+    checks = _checks(scenario, stats, verdict, mcp) if scenario is not None else []
+    points = _points(verdict, expect, checks)
     stats_d = stats.to_dict()
     if mcp is not None and (mcp.get("tool_calls") or is_mcp):
         stats_d["mcp"] = mcp
     return ScenarioResult(
         name=scenario.name if scenario else "baseline",
         title=scenario.title if scenario else "Baseline (no chaos)",
-        expect=expect, verdict=verdict, passed=passed, points=points, seconds=round(seconds, 2),
-        exit_code=outcome.exit_code, stats=stats_d, checks=checks,
+        expect=expect, verdict=verdict, passed=verdict != NOT_TRIGGERED and points == 1.0, points=points,
+        seconds=round(seconds, 2), exit_code=outcome.exit_code, stats=stats_d, checks=checks,
         fix=scenario.fix if scenario else "Make the app work without ChaosLLM first.",
         what=scenario.what if scenario else "No faults: checks that the app works through the proxy at all.",
         stdout_tail=_tail(outcome.stdout), stderr_tail=_tail(outcome.stderr), error=outcome.error,
@@ -332,79 +338,93 @@ def build_env(url: str, mode: str, extra: list[str] | None, scenario: str, mcp_l
 Progress = Callable[[str, ScenarioResult | None], None]
 
 
-def run_command(
-    cmd: str,
-    scenarios: str | list[str] | None = "all",
-    *,
-    mode: str = "mock",
-    upstream: str | None = None,
-    timeout: float = 60.0,
-    env: list[str] | None = None,
-    expect_output: str | None = None,
-    options: Options | None = None,
-    cwd: str | None = None,
-    skip_baseline: bool = False,
-    on_progress: Progress | None = None,
-    shell: bool = False,
-) -> Report:
-    picked = resolve(scenarios)
-    if not shell:
-        split_command(cmd)  # fail fast with a clear message, before any run
-    opts = options or Options()
-    report = Report(target=cmd, mode=mode, started_at=time.strftime("%Y-%m-%d %H:%M:%S"))
+@dataclass
+class RunConfig:
+    """How `run_command` runs the app. Every field can also be passed to run_command as a keyword."""
 
-    def one(scn: Scenario | None) -> ScenarioResult:
-        faults = scn.faults(opts) if scn else []
-        fd, log = tempfile.mkstemp(prefix="chaosllm-mcp-", suffix=".jsonl")
-        os.close(fd)
-        mcp_scn = scn.name if scn and scn.layer == "mcp" else None
+    mode: str = "mock"
+    upstream: str | None = None
+    timeout: float = 60.0
+    env: list[str] | None = None
+    expect_output: str | None = None
+    options: Options | None = None
+    cwd: str | None = None
+    skip_baseline: bool = False
+    on_progress: Progress | None = None
+    shell: bool = False
+
+
+def _run_once(cmd: str, scn: Scenario | None, cfg: RunConfig, opts: Options) -> ScenarioResult:
+    """Run the app once under one scenario (None = baseline) through a fresh proxy, then grade it."""
+    faults = scn.faults(opts) if scn else []
+    fd, log = tempfile.mkstemp(prefix="chaosllm-mcp-", suffix=".jsonl")
+    os.close(fd)
+    mcp_scn = scn.name if scn and scn.layer == "mcp" else None
+    try:
+        write_session(mcp_scn, log, opts.slow_seconds, ttl=cfg.timeout + 30)
+        with ChaosProxy(faults, mode=cfg.mode, upstream=cfg.upstream) as proxy:
+            run_env = build_env(proxy.url, cfg.mode, cfg.env, scn.name if scn else "baseline", mcp_log=log,
+                                mcp_scenario=mcp_scn, slow_seconds=opts.slow_seconds)
+            t = time.monotonic()
+            outcome = run_process(cmd, run_env, cfg.timeout, cfg.cwd, cfg.shell)
+            secs = time.monotonic() - t
+            stats = proxy.stats()
+        mcp = read_mcp_log(log)
+    finally:
+        clear_session()
         try:
-            write_session(mcp_scn, log, opts.slow_seconds, ttl=timeout + 30)
-            with ChaosProxy(faults, mode=mode, upstream=upstream) as proxy:
-                run_env = build_env(proxy.url, mode, env, scn.name if scn else "baseline", mcp_log=log,
-                                    mcp_scenario=mcp_scn,
-                                    slow_seconds=opts.slow_seconds)
-                t = time.monotonic()
-                outcome = run_process(cmd, run_env, timeout, cwd, shell)
-                secs = time.monotonic() - t
-                stats = proxy.stats()
-            mcp = read_mcp_log(log)
-        finally:
-            clear_session()
-            try:
-                os.remove(log)
-            except OSError:
-                pass
-        return grade(scn, outcome, stats, expect_output, secs, mcp)
+            os.remove(log)
+        except OSError:
+            pass
+    return grade(scn, outcome, stats, cfg.expect_output, secs, mcp)
 
-    if not skip_baseline:
-        if on_progress:
-            on_progress("baseline", None)
-        base = one(None)
+
+def _tracked(name: str, cfg: RunConfig, run: Callable[[], ScenarioResult]) -> ScenarioResult:
+    """Tell the progress callback before and after one run."""
+    if cfg.on_progress:
+        cfg.on_progress(name, None)
+    res = run()
+    if cfg.on_progress:
+        cfg.on_progress(name, res)
+    return res
+
+
+def _baseline_problem(base: ScenarioResult, expect_output: str | None) -> str:
+    """Why the scenarios can't run after this baseline, or "" if they can."""
+    if base.stats.get("requests", 0) == 0:
+        return ("The app never called the ChaosLLM proxy, so nothing could be tested. Make it use "
+                "its SDK's base URL variable (OPENAI_BASE_URL, ANTHROPIC_BASE_URL, GOOGLE_GEMINI_BASE_URL or "
+                "AZURE_OPENAI_ENDPOINT), or pass --env YOUR_VAR={url}.")
+    if base.verdict != RECOVERED:
+        return ("The app did not succeed even without any chaos, so the scenarios were skipped. "
+                "Check the output below" + (" and your --expect pattern." if expect_output else "."))
+    return ""
+
+
+def run_command(cmd: str, scenarios: str | list[str] | None = "all", config: RunConfig | None = None,
+                **kwargs: Any) -> Report:
+    """Run `cmd` once without chaos (baseline), then once per scenario, and score it.
+
+    Pass a RunConfig, or its fields as keywords: run_command("python agent.py", "quick", timeout=30).
+    """
+    cfg = config or RunConfig(**kwargs)
+    picked = resolve(scenarios)
+    if not cfg.shell:
+        split_command(cmd)  # fail fast with a clear message, before any run
+    opts = cfg.options or Options()
+    report = Report(target=cmd, mode=cfg.mode, started_at=time.strftime("%Y-%m-%d %H:%M:%S"))
+    if not cfg.skip_baseline:
+        base = _tracked("baseline", cfg, lambda: _run_once(cmd, None, cfg, opts))
         report.baseline = base
-        if on_progress:
-            on_progress("baseline", base)
-        if base.stats.get("requests", 0) == 0:
-            report.aborted = ("The app never called the ChaosLLM proxy, so nothing could be tested. Make it use "
-                              "its SDK's base URL variable (OPENAI_BASE_URL, ANTHROPIC_BASE_URL, GOOGLE_GEMINI_BASE_URL or "
-                              "AZURE_OPENAI_ENDPOINT), or pass --env YOUR_VAR={url}.")
-            return report
-        if base.verdict != RECOVERED:
-            report.aborted = ("The app did not succeed even without any chaos, so the scenarios were skipped. "
-                              "Check the output below" + (" and your --expect pattern." if expect_output else "."))
+        report.aborted = _baseline_problem(base, cfg.expect_output)
+        if report.aborted:
             return report
         # The app calls MCP tools through `chaosllm mcp`: test the tool layer too.
         if base.stats.get("mcp") and scenarios in (None, "all", "quick"):
             extra = MCP_QUICK_SET if scenarios == "quick" else MCP_SET
             picked = picked + [s for s in resolve(extra) if s not in picked]
-
     for scn in picked:
-        if on_progress:
-            on_progress(scn.name, None)
-        res = one(scn)
-        report.results.append(res)
-        if on_progress:
-            on_progress(scn.name, res)
+        report.results.append(_tracked(scn.name, cfg, lambda scn=scn: _run_once(cmd, scn, cfg, opts)))
     return report
 
 

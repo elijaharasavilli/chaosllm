@@ -30,7 +30,7 @@ client = OpenAI(timeout=TIMEOUT, max_retries=0)  # we do our own retries below
 
 
 def backoff(attempt: int, retry_after: float | None) -> None:
-    wait = min(8.0, 0.5 * 2 ** attempt) * random.uniform(0.8, 1.2)
+    wait = min(8.0, 0.5 * 2 ** attempt) * random.uniform(0.8, 1.2)  # noqa: S311 - backoff jitter, not security
     if retry_after:
         wait = max(wait, retry_after)  # honour Retry-After               [rate_limit_burst]
     time.sleep(wait)

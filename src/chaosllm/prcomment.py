@@ -32,6 +32,37 @@ def _num(x: float) -> str:
     return f"{x:g}"
 
 
+def _change(score: float, previous: float | None) -> str:
+    if previous is None:
+        return ""
+    diff = round(score - previous, 1)
+    if diff > 0:
+        return f"  ·  up {_num(diff)} from {_num(previous)} ⬆️"
+    if diff < 0:
+        return f"  ·  down {_num(-diff)} from {_num(previous)} ⬇️"
+    return "  ·  no change"
+
+
+def _facts(rep: dict[str, Any], counted: list[dict[str, Any]]) -> str:
+    passed = sum(1 for r in counted if r.get("passed"))
+    facts = [f"{passed}/{len(counted)} scenarios passed"]
+    if rep.get("total_calls"):
+        facts.append(f"{rep['total_calls']} AI calls, {rep.get('wasted_calls', 0)} wasted")
+    if rep.get("tool_calls"):
+        facts.append(f"{rep['tool_calls']} MCP tool calls, {rep.get('tool_wasted', 0)} wasted")
+    return "  ·  ".join(facts)
+
+
+def _failed_table(failed: list[dict[str, Any]]) -> list[str]:
+    if not failed:
+        return ["", "Every scenario passed. 🎉"]
+    lines = ["", "| Failed scenario | Result | How to fix |", "|---|---|---|"]
+    for r in failed:
+        fix = str(r.get("fix", "")).replace("|", "\\|")
+        lines.append(f"| {r.get('title')} | {str(r.get('verdict', '')).lower().replace('_', ' ')} | {fix} |")
+    return lines
+
+
 def build(rep: dict[str, Any], previous: float | None = None, run_url: str | None = None) -> str:
     """Markdown for the comment. `rep` is the JSON report (Report.to_dict())."""
     if rep.get("aborted"):
@@ -42,32 +73,10 @@ def build(rep: dict[str, Any], previous: float | None = None, run_url: str | Non
         return "\n".join(lines) + "\n"
     score, grade = float(rep.get("score", 0)), rep.get("grade", "-")
     icon = "✅" if grade in ("A", "B") else "⚠️" if grade == "C" else "❌"
-    head = f"### ChaosLLM resilience score: **{_num(score)}/100 ({grade})** {icon}"
-    if previous is not None:
-        diff = round(score - previous, 1)
-        if diff > 0:
-            head += f"  ·  up {_num(diff)} from {_num(previous)} ⬆️"
-        elif diff < 0:
-            head += f"  ·  down {_num(-diff)} from {_num(previous)} ⬇️"
-        else:
-            head += "  ·  no change"
-    results = rep.get("results") or []
-    counted = [r for r in results if r.get("verdict") != "NOT_TRIGGERED"]
-    passed = sum(1 for r in counted if r.get("passed"))
-    facts = [f"{passed}/{len(counted)} scenarios passed"]
-    if rep.get("total_calls"):
-        facts.append(f"{rep['total_calls']} AI calls, {rep.get('wasted_calls', 0)} wasted")
-    if rep.get("tool_calls"):
-        facts.append(f"{rep['tool_calls']} MCP tool calls, {rep.get('tool_wasted', 0)} wasted")
-    lines = [MARKER.format(score=_num(score)), head, "", "  ·  ".join(facts)]
-    failed = [r for r in counted if not r.get("passed")]
-    if failed:
-        lines += ["", "| Failed scenario | Result | How to fix |", "|---|---|---|"]
-        for r in failed:
-            fix = str(r.get("fix", "")).replace("|", "\\|")
-            lines.append(f"| {r.get('title')} | {str(r.get('verdict', '')).lower().replace('_', ' ')} | {fix} |")
-    else:
-        lines += ["", "Every scenario passed. 🎉"]
+    head = f"### ChaosLLM resilience score: **{_num(score)}/100 ({grade})** {icon}" + _change(score, previous)
+    counted = [r for r in rep.get("results") or [] if r.get("verdict") != "NOT_TRIGGERED"]
+    lines = [MARKER.format(score=_num(score)), head, "", _facts(rep, counted)]
+    lines += _failed_table([r for r in counted if not r.get("passed")])
     if run_url:
         lines += ["", f"[Full report in the job summary]({run_url})"]
     return "\n".join(lines) + "\n"

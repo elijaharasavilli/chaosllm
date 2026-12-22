@@ -223,6 +223,35 @@ def _pytest_cmd(test_command: str, test_file: str) -> str:
     return f"python -m pytest -q {test_file}"
 
 
+def _check_fix(box: Sandbox, data: dict[str, Any], test_command: str, test_timeout: float,
+               chaos: Callable[[Sandbox], dict[str, Any]] | None,
+               before: dict[str, Any] | None) -> tuple[str, str, str]:
+    """Prove one proposed fix in the sandbox. Returns (failed stage, why, evidence); stage "" means proven."""
+    only_test = _pytest_cmd(test_command, data["test_file"])
+    # 1. the new test must fail on the original code
+    box.write(data["test_file"], data["test_code"])
+    if run_tests(only_test, cwd=str(box.path), timeout=test_timeout, env=box.env()).passed:
+        return ("test-fails-before", "the new test already passes on the unfixed code, so it doesn't test "
+                "the bug. Make it reproduce the failure.", "")
+    # 2. apply the edits
+    try:
+        box.apply(data["edits"])
+    except (ValueError, OSError) as e:
+        return "apply", str(e), ""
+    # 3. the new test and the whole suite must pass
+    post = run_tests(only_test, cwd=str(box.path), timeout=test_timeout, env=box.env())
+    if not post.passed:
+        return "tests", f"the new test still fails after the edits:\n{post.tail[-1500:]}", ""
+    suite: TestRun = run_tests(test_command, cwd=str(box.path), timeout=test_timeout, env=box.env())
+    if not suite.passed:
+        return "tests", f"the project's tests fail with the edits:\n{suite.tail[-1500:]}", ""
+    # 4. chaos scenarios (optional)
+    if chaos is None or before is None:
+        return "", "", ""
+    v = compare(before, chaos(box), suite)
+    return ("chaos", v.reason, "") if not v.ok else ("", "", evidence_markdown(v))
+
+
 def fix_finding(root: str | Path, f: Finding, complete: Complete, test_command: str = "python -m pytest -q",
                 max_attempts: int = 3, chaos: Callable[[Sandbox], dict[str, Any]] | None = None,
                 before: dict[str, Any] | None = None, test_timeout: float = 1800.0) -> FixResult:
@@ -233,11 +262,6 @@ def fix_finding(root: str | Path, f: Finding, complete: Complete, test_command: 
     box = Sandbox(root)
     try:
         for n in range(1, max_attempts + 1):
-            def fail(stage: str, msg: str, n: int = n) -> None:
-                result.attempts.append(Attempt(n, False, stage, msg))
-                messages.append({"role": "user", "content": f"That attempt failed at '{stage}': {msg}\n"
-                                 "Fix the problem and answer again with the full JSON."})
-
             box.reset()
             try:
                 reply = complete(messages)
@@ -248,38 +272,15 @@ def fix_finding(root: str | Path, f: Finding, complete: Complete, test_command: 
             try:
                 data = parse_answer(reply)
             except (ValueError, json.JSONDecodeError) as e:
-                fail("parse", str(e))
+                data, (stage, why, evidence) = {}, ("parse", str(e), "")
+            else:
+                stage, why, evidence = _check_fix(box, data, test_command, test_timeout, chaos, before)
+            if stage:
+                result.attempts.append(Attempt(n, False, stage, why))
+                messages.append({"role": "user", "content": f"That attempt failed at '{stage}': {why}\n"
+                                 "Fix the problem and answer again with the full JSON."})
                 continue
-            only_test = _pytest_cmd(test_command, data["test_file"])
-            # 1. the new test must fail on the original code
-            box.write(data["test_file"], data["test_code"])
-            pre = run_tests(only_test, cwd=str(box.path), timeout=test_timeout, env=box.env())
-            if pre.passed:
-                fail("test-fails-before", "the new test already passes on the unfixed code, so it doesn't test "
-                     "the bug. Make it reproduce the failure.")
-                continue
-            # 2. apply the edits
-            try:
-                box.apply(data["edits"])
-            except (ValueError, OSError) as e:
-                fail("apply", str(e))
-                continue
-            # 3. the new test and the whole suite must pass
-            post = run_tests(only_test, cwd=str(box.path), timeout=test_timeout, env=box.env())
-            if not post.passed:
-                fail("tests", f"the new test still fails after the edits:\n{post.tail[-1500:]}")
-                continue
-            suite: TestRun = run_tests(test_command, cwd=str(box.path), timeout=test_timeout, env=box.env())
-            if not suite.passed:
-                fail("tests", f"the project's tests fail with the edits:\n{suite.tail[-1500:]}")
-                continue
-            # 4. chaos scenarios (optional)
-            if chaos is not None and before is not None:
-                v = compare(before, chaos(box), suite)
-                if not v.ok:
-                    fail("chaos", v.reason)
-                    continue
-                result.evidence = evidence_markdown(v)
+            result.evidence = evidence or result.evidence
             files = sorted({e["file"] for e in data["edits"]} | {data["test_file"]})
             result.patch = box.diff(files)
             result.summary = str(data.get("summary", "")).strip()

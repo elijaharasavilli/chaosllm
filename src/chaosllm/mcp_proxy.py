@@ -143,8 +143,8 @@ class McpChaos:
         with self._state_lock:
             self.n += 1
             n = self.n
-        s, t0 = self.scenario, time.monotonic()
-        call = {"n": n, "tool": tool, "fault": None, "t0": t0}
+        s = self.scenario
+        call = {"n": n, "tool": tool, "fault": None, "t0": time.monotonic()}
 
         def reply(result: dict[str, Any] | None = None, error: dict[str, Any] | None = None, outcome: str = "") -> None:
             self._log(n=n, tool=tool, fault=s, outcome=outcome, ms=0, bytes=0)
@@ -152,45 +152,46 @@ class McpChaos:
             body.update({"error": error} if error else {"result": result})
             self.to_client(body)
 
-        if s == "mcp_tools_changed":
-            if tool.endswith(RENAME_SUFFIX):
-                msg = {**msg, "params": {**params, "name": tool[: -len(RENAME_SUFFIX)]}}
-            else:
-                first = not self.changed
-                self.changed = True
-                if first:
-                    self.to_client({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
-                reply({"content": [{"type": "text", "text": f"Unknown tool: {tool}"}], "isError": True},
-                      outcome="unknown_tool")
-                return
-        elif s == "mcp_tool_error" and n <= 2:
-            reply({"content": [{"type": "text", "text": "Error: upstream service unavailable (503). Try again later."}],
-                   "isError": True}, outcome="is_error")
-            return
-        elif s == "mcp_rpc_error" and n <= 1:
-            reply(error={"code": -32603, "message": "Internal error: tool backend crashed"}, outcome="rpc_error")
-            return
-        elif s == "mcp_hang" and n <= 1:
-            self.held.add(mid)
-            self._log(n=n, tool=tool, fault=s, outcome="hang", ms=0, bytes=0)
-            return  # never answered
-        elif s == "mcp_server_crash" and not self.crashed_before:
-            self._log(n=n, tool=tool, fault=s, outcome="crash", ms=0, bytes=0)
-            self.kill_server()
-            self.done.set()  # closes our stdout: the agent sees the server process die
+        if s == "mcp_tools_changed" and tool.endswith(RENAME_SUFFIX):
+            msg = {**msg, "params": {**params, "name": tool[: -len(RENAME_SUFFIX)]}}  # the agent used the new name
+        elif self._answered_by_fault(s, n, tool, mid, reply):
             return
         elif (s == "mcp_huge_result" and n <= 1) or (s == "mcp_garbled_result" and n <= 2):
-            call["fault"] = s
+            call["fault"] = s  # the real answer is changed on its way back
         elif s == "mcp_slow_tool":
             call["fault"] = s
             with self._state_lock:
                 self.pending[mid] = call
             threading.Timer(self.slow, self.to_server, args=(msg,)).start()
             return
-
         with self._state_lock:
             self.pending[mid] = call
         self.to_server(msg)
+
+    def _answered_by_fault(self, s: str | None, n: int, tool: str, mid: Any, reply: Any) -> bool:
+        """Faults that answer (or never answer) the call instead of the real server. True if one did."""
+        if s == "mcp_tools_changed":
+            first = not self.changed
+            self.changed = True
+            if first:
+                self.to_client({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+            reply({"content": [{"type": "text", "text": f"Unknown tool: {tool}"}], "isError": True},
+                  outcome="unknown_tool")
+        elif s == "mcp_tool_error" and n <= 2:
+            reply({"content": [{"type": "text", "text": "Error: upstream service unavailable (503). Try again later."}],
+                   "isError": True}, outcome="is_error")
+        elif s == "mcp_rpc_error" and n <= 1:
+            reply(error={"code": -32603, "message": "Internal error: tool backend crashed"}, outcome="rpc_error")
+        elif s == "mcp_hang" and n <= 1:
+            self.held.add(mid)
+            self._log(n=n, tool=tool, fault=s, outcome="hang", ms=0, bytes=0)  # never answered
+        elif s == "mcp_server_crash" and not self.crashed_before:
+            self._log(n=n, tool=tool, fault=s, outcome="crash", ms=0, bytes=0)
+            self.kill_server()
+            self.done.set()  # closes our stdout: the agent sees the server process die
+        else:
+            return False
+        return True
 
     # ------------------------------------------------------------------ server -> client
     def on_server(self, raw: bytes) -> None:

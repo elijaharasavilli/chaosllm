@@ -46,7 +46,7 @@ def test_no_shell_means_no_expansion():
 
 @posix_only
 def test_shell_flag_runs_through_the_shell():
-    out = run_process(f'{PY} -c "print(1)" && {PY} -c "print(2)"', ENV, timeout=20, shell=True)
+    out = run_process(f'{PY} -c "print(1)" && {PY} -c "print(2)"', ENV, timeout=20, shell=True)  # noqa: S604 - this test checks the --shell option
     assert out.success and out.stdout.split() == ["1", "2"]
 
 
@@ -87,3 +87,12 @@ def test_server_header_and_version_match_pyproject():
     with ChaosProxy([]) as p:
         r = httpx.get(p.url.rsplit("/v1", 1)[0] + "/health")
         assert r.headers["server"].startswith(f"ChaosLLM/{chaosllm.__version__}")
+
+
+def test_run_command_takes_a_config_or_keywords():
+    from chaosllm.runner import RunConfig
+
+    with pytest.raises(ValueError, match="--shell"):  # same check, settings passed as one object
+        run_command("python app.py | cat", ["hang"], RunConfig(timeout=5))
+    with pytest.raises(TypeError):  # a misspelt setting is an error, not silently ignored
+        run_command("python app.py", ["hang"], timeot=5)

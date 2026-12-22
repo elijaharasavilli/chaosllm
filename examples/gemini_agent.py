@@ -41,7 +41,7 @@ client = genai.Client(http_options=types.HttpOptions(timeout=int(TIMEOUT * 1000)
 
 
 def backoff(attempt: int, retry_after: float | None) -> None:
-    wait = min(8.0, 0.5 * 2 ** attempt) * random.uniform(0.8, 1.2)
+    wait = min(8.0, 0.5 * 2 ** attempt) * random.uniform(0.8, 1.2)  # noqa: S311 - backoff jitter, not security
     if retry_after:
         wait = max(wait, retry_after)  # honour RetryInfo.retryDelay      [rate_limit_burst]
     time.sleep(wait)
@@ -66,34 +66,44 @@ def is_daily_quota(err: errors.APIError) -> bool:
     return any("PerDay" in i for i in ids)
 
 
+def read_stream(stream) -> list:
+    """Collect the reply's parts from the streamed chunks."""
+    parts, finish = [], None
+    for chunk in stream:
+        if not chunk.candidates:  # blocked prompt: no candidates       [no_choices]
+            continue
+        cand = chunk.candidates[0]
+        parts += (cand.content.parts if cand.content and cand.content.parts else [])
+        finish = cand.finish_reason or finish
+    if finish is None:  # the stream ended without a finish reason      [truncated_stream]
+        raise ConnectionError("stream ended early")
+    if not any(p.function_call or (p.text or "").strip() for p in parts):
+        raise ValueError("empty reply")  # [empty_reply, no_choices]
+    return parts
+
+
+def recover_client_error(err: errors.ClientError, attempt: int, model_idx: list) -> None:
+    """A 4xx from Gemini: wait on a per-minute limit, switch model if retired, otherwise stop cleanly."""
+    if err.code == 429:
+        if is_daily_quota(err):  # not temporary                          [quota_exhausted]
+            raise AgentError("The AI quota is used up. Please try again later.") from None
+        backoff(attempt, retry_delay_of(err))
+    elif err.code == 404:  # model retired -> next model          [model_retired]
+        if model_idx[0] + 1 >= len(MODELS):
+            raise AgentError("No available model.") from None
+        model_idx[0] += 1
+    else:  # 400 and friends: don't retry                      [context_overflow]
+        raise AgentError(f"The request was rejected: {err.message}") from None
+
+
 def call_model(contents: list, model_idx: list) -> list:
     """One model turn with retries. Streams, and returns the reply's parts."""
     for attempt in range(MAX_ATTEMPTS):
         try:
-            parts, finish = [], None
-            for chunk in client.models.generate_content_stream(model=MODELS[model_idx[0]], contents=contents,
-                                                               config=CONFIG):
-                if not chunk.candidates:  # blocked prompt: no candidates       [no_choices]
-                    continue
-                cand = chunk.candidates[0]
-                parts += (cand.content.parts if cand.content and cand.content.parts else [])
-                finish = cand.finish_reason or finish
-            if finish is None:  # the stream ended without a finish reason      [truncated_stream]
-                raise ConnectionError("stream ended early")
-            if not any(p.function_call or (p.text or "").strip() for p in parts):
-                raise ValueError("empty reply")  # [empty_reply, no_choices]
-            return parts
+            return read_stream(client.models.generate_content_stream(model=MODELS[model_idx[0]], contents=contents,
+                                                                     config=CONFIG))
         except errors.ClientError as e:
-            if e.code == 429:
-                if is_daily_quota(e):  # not temporary                          [quota_exhausted]
-                    raise AgentError("The AI quota is used up. Please try again later.") from None
-                backoff(attempt, retry_delay_of(e))
-            elif e.code == 404:  # model retired -> next model          [model_retired]
-                if model_idx[0] + 1 >= len(MODELS):
-                    raise AgentError("No available model.") from None
-                model_idx[0] += 1
-            else:  # 400 and friends: don't retry                      [context_overflow]
-                raise AgentError(f"The request was rejected: {e.message}") from None
+            recover_client_error(e, attempt, model_idx)
         except (errors.ServerError, *NETWORK_ERRORS, ValueError):
             backoff(attempt, None)  # 500, 503, timeouts, drops   [server_flaky, hang, connection_drop]
     raise AgentError("The AI service is unavailable right now. Please try again in a minute.")  # [full_outage]

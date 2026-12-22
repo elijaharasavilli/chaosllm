@@ -70,6 +70,53 @@ def _retry_after(resp: httpx.Response) -> float | None:
         return None
 
 
+@dataclass
+class _Try:
+    """What one request to one model gave: an answer, or why not and what to do next."""
+
+    text: str = ""
+    usage: dict | None = None
+    problem: str = ""
+    wait: float | None = None  # Retry-After from the server
+    next_model: bool = False  # this model is gone: don't retry it
+
+
+def _answer_text(resp: httpx.Response) -> tuple[str, dict]:
+    data = resp.json()
+    choices = data.get("choices") or []
+    if not choices:
+        raise ValueError("no choices")
+    return (choices[0].get("message") or {}).get("content") or "", data.get("usage") or {}
+
+
+def _refuse_fatal(resp: httpx.Response, body: str) -> None:
+    """Errors that no retry or other model can fix: stop with a clear message."""
+    if resp.status_code in (401, 403):
+        raise FixModelError(f"the API key was refused ({resp.status_code}): {body}")
+    if "insufficient_quota" in body or "billing" in body.lower():
+        raise FixModelError(f"the account has no credits/quota left: {body}")
+    if resp.status_code == 400:
+        raise FixModelError(f"the request was refused (400): {body}")
+
+
+def _try_model(client: httpx.Client, url: str, headers: dict, model: str, messages: list[dict]) -> _Try:
+    try:
+        resp = client.post(url, headers=headers, json={"model": model, "messages": messages, "temperature": 0.2})
+    except (httpx.TimeoutException, httpx.TransportError) as e:
+        return _Try(problem=f"{model}: {type(e).__name__}")
+    if resp.status_code == 200:
+        try:
+            text, usage = _answer_text(resp)
+        except ValueError as e:
+            return _Try(problem=f"{model}: bad answer ({e})")
+        return _Try(text=text, usage=usage) if text.strip() else _Try(problem=f"{model}: empty answer")
+    body = resp.text[:500]
+    _refuse_fatal(resp, body)
+    if resp.status_code == 404:
+        return _Try(problem=f"{model}: not found (retired or no access)", next_model=True)
+    return _Try(problem=f"{model}: HTTP {resp.status_code}", wait=_retry_after(resp))
+
+
 def chat(cfg: ModelConfig, messages: list[dict], sleep: Callable[[float], None] = time.sleep,
          transport: httpx.BaseTransport | None = None) -> str:
     """One answer from the first model that works. Raises FixModelError with a clear message."""
@@ -81,44 +128,15 @@ def chat(cfg: ModelConfig, messages: list[dict], sleep: Callable[[float], None] 
     with httpx.Client(timeout=cfg.timeout, transport=transport) as client:
         for model in cfg.models:
             for attempt in range(cfg.max_attempts):
-                try:
-                    resp = client.post(url, headers=headers, json={"model": model, "messages": messages,
-                                                                  "temperature": 0.2})
-                except (httpx.TimeoutException, httpx.TransportError) as e:
-                    last = f"{model}: {type(e).__name__}"
-                    sleep(min(30.0, 2 ** attempt + random.random()))
-                    continue
-                body = resp.text[:500]
-                if resp.status_code == 200:
-                    try:
-                        data = resp.json()
-                        choices = data.get("choices") or []
-                        if not choices:
-                            raise ValueError("no choices")
-                        text = (choices[0].get("message") or {}).get("content") or ""
-                    except ValueError as e:
-                        last = f"{model}: bad answer ({e})"
-                        sleep(min(30.0, 2 ** attempt + random.random()))
-                        continue
-                    if not text.strip():
-                        last = f"{model}: empty answer"
-                        sleep(min(30.0, 2 ** attempt + random.random()))
-                        continue
-                    u = data.get("usage") or {}
+                got = _try_model(client, url, headers, model, messages)
+                if got.text:
                     cfg.usage["calls"] += 1
-                    cfg.usage["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
-                    cfg.usage["completion_tokens"] += int(u.get("completion_tokens") or 0)
-                    return text
-                if resp.status_code in (401, 403):
-                    raise FixModelError(f"the API key was refused ({resp.status_code}): {body}")
-                if "insufficient_quota" in body or "billing" in body.lower():
-                    raise FixModelError(f"the account has no credits/quota left: {body}")
-                if resp.status_code == 404:
-                    last = f"{model}: not found (retired or no access)"
-                    break  # next model
-                if resp.status_code == 400:
-                    raise FixModelError(f"the request was refused (400): {body}")
-                last = f"{model}: HTTP {resp.status_code}"
-                wait = _retry_after(resp)
-                sleep(min(60.0, wait if wait is not None else 2 ** attempt + random.random()))
+                    cfg.usage["prompt_tokens"] += int((got.usage or {}).get("prompt_tokens") or 0)
+                    cfg.usage["completion_tokens"] += int((got.usage or {}).get("completion_tokens") or 0)
+                    return got.text
+                last = got.problem
+                if got.next_model:
+                    break
+                backoff = 2 ** attempt + random.random()  # noqa: S311 - jitter for retries, not security
+                sleep(min(60.0, got.wait) if got.wait is not None else min(30.0, backoff))
     raise FixModelError(f"the fixer model didn't answer ({last})")

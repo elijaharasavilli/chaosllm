@@ -93,7 +93,7 @@ class Probability(Schedule):
         self.description = f"{round(p * 100)}% of calls (seed {seed})"
 
     def __call__(self, ctx: Ctx) -> bool:
-        return random.Random(self.seed * 100_003 + ctx.n).random() < self.p
+        return random.Random(self.seed * 100_003 + ctx.n).random() < self.p  # noqa: S311 - seeded chaos, not security
 
 
 class OnFirstModel(Schedule):

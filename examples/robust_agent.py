@@ -37,7 +37,7 @@ client = OpenAI(base_url=os.environ.get("OPENAI_BASE_URL"), api_key=os.environ.g
 
 
 def backoff(attempt: int, retry_after: float | None) -> None:
-    wait = min(8.0, 0.5 * 2 ** attempt) * random.uniform(0.8, 1.2)  # exponential backoff + jitter
+    wait = min(8.0, 0.5 * 2 ** attempt) * random.uniform(0.8, 1.2)  # noqa: S311 - backoff jitter, not security
     if retry_after:
         wait = max(wait, retry_after)  # always honour Retry-After        [rate_limit_burst]
     time.sleep(wait)
@@ -50,48 +50,59 @@ def retry_after_of(err: openai.APIStatusError) -> float | None:
         return None
 
 
+def read_stream(stream) -> dict:
+    """Rebuild one assistant message from streamed chunks."""
+    content, calls, finish = "", {}, None
+    for chunk in stream:
+        if not chunk.choices:  # [no_choices]
+            continue
+        ch = chunk.choices[0]
+        content += ch.delta.content or ""
+        for tc in ch.delta.tool_calls or []:
+            slot = calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+            slot["id"] = tc.id or slot["id"]
+            if tc.function:
+                slot["name"] += tc.function.name or ""
+                slot["arguments"] += tc.function.arguments or ""
+        finish = ch.finish_reason or finish
+    if finish is None:  # stream ended without a finish_reason    [truncated_stream]
+        raise ConnectionError("stream ended early")
+    if not content.strip() and not calls:  # [empty_reply, no_choices]
+        raise ValueError("empty reply")
+    return {"content": content, "tool_calls": [calls[i] for i in sorted(calls)]}
+
+
+def recover(err: Exception, attempt: int, model_idx: list) -> None:
+    """Decide what one failed call means: wait and retry, switch model, or stop with a clean error."""
+    if isinstance(err, openai.RateLimitError):
+        if getattr(err, "code", None) == "insufficient_quota":  # not temporary  [quota_exhausted]
+            raise AgentError("The AI quota is used up. Please try again later.") from None
+        backoff(attempt, retry_after_of(err))
+    elif isinstance(err, openai.NotFoundError):  # model retired -> next model       [model_retired]
+        if model_idx[0] + 1 >= len(MODELS):
+            raise AgentError("No available model.") from None
+        model_idx[0] += 1
+    elif isinstance(err, openai.BadRequestError):  # don't retry a bad request   [context_overflow]
+        raise AgentError(f"The request was rejected: {err.message}") from None
+    elif isinstance(err, (openai.InternalServerError, openai.APIConnectionError, ConnectionError, ValueError)):
+        backoff(attempt, None)  # 5xx, timeouts, drops            [server_flaky, hang, connection_drop]
+    elif isinstance(err, openai.APIStatusError) and err.status_code >= 500:
+        backoff(attempt, None)
+    elif isinstance(err, openai.APIStatusError):
+        raise AgentError(f"AI service error {err.status_code}.") from None
+    else:
+        raise err
+
+
 def call_model(messages: list, model_idx: list) -> dict:
     """One model turn with retries. Streams, and rebuilds the message from the chunks."""
     for attempt in range(MAX_ATTEMPTS):
         model = MODELS[model_idx[0]]
         try:
             stream = client.chat.completions.create(model=model, messages=messages, tools=TOOLS, stream=True)
-            content, calls, finish = "", {}, None
-            for chunk in stream:
-                if not chunk.choices:  # [no_choices]
-                    continue
-                ch = chunk.choices[0]
-                d = ch.delta
-                content += d.content or ""
-                for tc in d.tool_calls or []:
-                    slot = calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
-                    slot["id"] = tc.id or slot["id"]
-                    if tc.function:
-                        slot["name"] += tc.function.name or ""
-                        slot["arguments"] += tc.function.arguments or ""
-                finish = ch.finish_reason or finish
-            if finish is None:  # stream ended without a finish_reason    [truncated_stream]
-                raise ConnectionError("stream ended early")
-            if not content.strip() and not calls:  # [empty_reply, no_choices]
-                raise ValueError("empty reply")
-            return {"content": content, "tool_calls": [calls[i] for i in sorted(calls)]}
-        except openai.RateLimitError as e:
-            if getattr(e, "code", None) == "insufficient_quota":  # not temporary  [quota_exhausted]
-                raise AgentError("The AI quota is used up. Please try again later.") from None
-            backoff(attempt, retry_after_of(e))
-        except openai.NotFoundError:  # model retired -> next model       [model_retired]
-            if model_idx[0] + 1 >= len(MODELS):
-                raise AgentError("No available model.") from None
-            model_idx[0] += 1
-        except openai.BadRequestError as e:  # don't retry a bad request   [context_overflow]
-            raise AgentError(f"The request was rejected: {e.message}") from None
-        except (openai.InternalServerError, openai.APIConnectionError, ConnectionError, ValueError):
-            backoff(attempt, None)  # 5xx, timeouts, drops            [server_flaky, hang, connection_drop]
-        except openai.APIStatusError as e:
-            if e.status_code >= 500:
-                backoff(attempt, None)
-            else:
-                raise AgentError(f"AI service error {e.status_code}.") from None
+            return read_stream(stream)
+        except (openai.APIError, ConnectionError, ValueError) as e:
+            recover(e, attempt, model_idx)
     raise AgentError("The AI service is unavailable right now. Please try again in a minute.")  # [full_outage]
 
 

@@ -423,30 +423,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _answer(self, req: _Request, action: Any) -> str:
         proxy, fmt = self.proxy, req.fmt
-        headers = _forward_headers(self)
         mutate = action if isinstance(action, Mutate) else None
         truncate = action if isinstance(action, TruncateStream) else None
         stream = req.ctx.stream
-
         if proxy.mode == "passthrough":
-            url = fmt.upstream_url(proxy.upstream, req.path, req.query, stream and not mutate)
-            if stream and not mutate:  # stream straight through from the real API, cutting it if asked
-                return self._pipe_stream(url, req.body, headers, truncate)
-            resp = httpx.post(url, json=fmt.non_stream_body(req.body), headers=headers,
-                              timeout=proxy.upstream_timeout)
-            try:
-                native = resp.json()
-            except ValueError:
-                native = None
-            if resp.status_code != 200 or not isinstance(native, dict):
-                self._mark(req, str(resp.status_code))
-                self._send_json(resp.status_code, resp.content)
-                return str(resp.status_code)
-            if not mutate and not stream:
-                self._mark(req, "200")
-                self._send_json(200, resp.content)
-                return "200"
-            chat = fmt.chat_from_native(native)
+            chat, done = self._from_upstream(req, mutate, truncate)
+            if done:
+                return done
         else:
             chat = mock.complete(req.ctx.body, proxy.mock_answer)
         if mutate:
@@ -455,8 +438,35 @@ class _Handler(BaseHTTPRequestHandler):
             self._mark(req, "200")
             self._send_json(200, fmt.from_chat(chat, req.body))
             return "200"
+        return self._stream_chat(req, chat, truncate)
+
+    def _from_upstream(self, req: _Request, mutate: Mutate | None,
+                       truncate: TruncateStream | None) -> tuple[dict[str, Any] | None, str]:
+        """Ask the real API. Returns (chat, "") to keep going, or (None, status) when the reply was already sent."""
+        proxy, fmt, stream = self.proxy, req.fmt, req.ctx.stream
+        headers = _forward_headers(self)
+        url = fmt.upstream_url(proxy.upstream, req.path, req.query, stream and not mutate)
+        if stream and not mutate:  # stream straight through from the real API, cutting it if asked
+            return None, self._pipe_stream(url, req.body, headers, truncate)
+        resp = httpx.post(url, json=fmt.non_stream_body(req.body), headers=headers, timeout=proxy.upstream_timeout)
+        try:
+            native = resp.json()
+        except ValueError:
+            native = None
+        if resp.status_code != 200 or not isinstance(native, dict):
+            self._mark(req, str(resp.status_code))
+            self._send_json(resp.status_code, resp.content)
+            return None, str(resp.status_code)
+        if not mutate and not stream:
+            self._mark(req, "200")
+            self._send_json(200, resp.content)
+            return None, "200"
+        return fmt.chat_from_native(native), ""
+
+    def _stream_chat(self, req: _Request, chat: dict[str, Any], truncate: TruncateStream | None) -> str:
+        """Send the answer as server-sent events, cutting the stream early if the scenario says so."""
         self._start_sse()
-        events = fmt.stream_events(chat, req.body)
+        events = req.fmt.stream_events(chat, req.body)
         for i, event in enumerate(events):
             if truncate and i >= truncate.after_chunks:
                 self._mark(req, "truncated")
