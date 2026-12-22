@@ -153,9 +153,11 @@ def test_bad_configuration():
 
 
 def test_stats_retry_after_and_burst():
-    with chaosllm.proxy("rate_limit_burst") as p:
+    with chaosllm.proxy("rate_limit_burst") as p, httpx.Client(timeout=5.0) as c:
+        # one client for all 4: building a new one per request is slow on Windows (about 0.3 s each),
+        # which spread the "burst" over two seconds there
         for _ in range(4):
-            post(p)  # hammering: no waiting at all
+            c.post(f"{p.url}/chat/completions", json=BODY)  # hammering: no waiting at all
         st = p.stats()
         assert st.retry_after_given == 3 and st.retry_after_respected == 0
         assert st.max_requests_per_second == 4
