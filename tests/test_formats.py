@@ -252,7 +252,8 @@ FAST = ["rate_limit_burst", "server_flaky", "hang", "connection_drop", "model_re
 @pytest.mark.parametrize("agent", ["claude_agent.py", "gemini_agent.py", "responses_agent.py"])
 def test_hardened_agents_recover(agent):
     cmd = f'"{sys.executable}" "{os.path.join(EXAMPLES, agent)}"'
-    rep = run_command(cmd, FAST, timeout=20, expect_output=r"ANSWER: \w", options=OPTS, env=["AGENT_TIMEOUT=1.5"])
+    # 60 s, not 20: a busy Windows laptop runs this up to 7 times slower
+    rep = run_command(cmd, FAST, timeout=60, expect_output=r"ANSWER: \w", options=OPTS, env=["AGENT_TIMEOUT=1.5"])
     assert rep.baseline.verdict == RECOVERED
     assert rep.score == 100, {r.name: (r.verdict, r.error, r.stderr_tail[-300:]) for r in rep.results}
 
