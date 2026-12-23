@@ -74,7 +74,7 @@ def _icon(r: ScenarioResult) -> str:
 def line(r: ScenarioResult, color: bool = False) -> str:
     icon = _icon(r)
     status = "PASS" if r.passed else ("SKIP" if r.verdict == NOT_TRIGGERED else "FAIL")
-    head = f"{icon} {status:<4} {r.title:<28} {LABEL.get(r.verdict, r.verdict):<18} {r.seconds:>6.1f}s"
+    head = f"{icon} {status:<4} {r.title:<35} {LABEL.get(r.verdict, r.verdict):<18} {r.seconds:>6.1f}s"
     extra = [c.name for c in r.checks if not c.ok]
     if extra:
         head += "  (" + ", ".join(extra) + ")"
@@ -99,7 +99,17 @@ def _usage_lines(rep: Report, color: bool) -> list[str]:
                       f"{rep.extra_calls} more than a healthy run needs", "90", color))
     if rep.tool_calls:
         out.append(_c(f"MCP tool calls: {rep.tool_calls} total, {rep.tool_wasted} wasted", "90", color))
+    if rep.web_calls:
+        out.append(_c(f"Web tool calls: {rep.web_calls} total, {rep.web_wasted} wasted", "90", color))
+    if rep.replayed:
+        out.append(_c("Replay: " + _replay_text(rep), "90", color))
+    out += [_c(f"Note: {n}", "33", color) for n in rep.notes]
     return out
+
+
+def _replay_text(rep: Report) -> str:
+    n = rep.replayed
+    return (f"{n['exact']} answers as recorded, {n['closest']} closest match, {n['missing']} not in the recording")
 
 
 def _score_line(rep: Report, color: bool) -> str:
@@ -140,6 +150,11 @@ def to_markdown(rep: Report) -> str:
                   f"{rep.extra_calls} more than a healthy run needs")
     if rep.tool_calls:
         md.append(f"- **MCP tool calls:** {rep.tool_calls} total, {rep.tool_wasted} wasted")
+    if rep.web_calls:
+        md.append(f"- **Web tool calls:** {rep.web_calls} total, {rep.web_wasted} wasted")
+    if rep.replayed:
+        md.append(f"- **Replay:** {_replay_text(rep)}")
+    md += [f"- **Note:** {n}" for n in rep.notes]
     md += [f"- **Score:** {rep.score:g}/100 (grade **{rep.grade}**), {rep.passed}/{len(rep.counted)} passed", "",
            "| Scenario | Expected | Result | Requests | Time |", "|---|---|---|---|---|"]
     for r in rep.results:
@@ -150,7 +165,17 @@ def to_markdown(rep: Report) -> str:
     if failed:
         md += ["", "## How to fix", ""]
         md += [f"- **{r.title}**: {r.fix}" for r in failed]
-    return "\n".join(md) + "\n"
+    return "\n".join(md + _rules_markdown(rep.rules)) + "\n"
+
+
+def _rules_markdown(rules: dict | None) -> list[str]:
+    """The table for chaosllm.yaml, shared with the pull request comment."""
+    if not rules:
+        return []
+    md = ["", f"### Rules in `{rules['file']}`: {'all kept ✅' if rules['ok'] else 'broken ❌'}", "",
+          "| Rule | | Detail |", "|---|---|---|"]
+    return md + [f"| {r['rule']} | {'✅' if r['ok'] else '❌'} | {str(r['detail']).replace('|', chr(92) + '|')} |"
+                 for r in rules["results"]]
 
 
 def to_json(rep: Report) -> str:
@@ -214,6 +239,17 @@ def _badge(r: ScenarioResult) -> str:
     return f'<span class="res {_cls(r)}">{html.escape(LABEL.get(r.verdict, r.verdict))}</span>'
 
 
+def _rules_html(rules: dict | None) -> str:
+    if not rules:
+        return ""
+    e = html.escape
+    rows = "".join(f"<tr><td>{e(r['rule'])}</td><td><span class='res {'pass' if r['ok'] else 'fail'}'>"
+                   f"{'kept' if r['ok'] else 'broken'}</span></td><td class='meta'>{e(str(r['detail']))}</td></tr>"
+                   for r in rules["results"])
+    return (f"<h2>Rules in {e(rules['file'])}</h2><div class='wrap'><table><thead><tr><th>Rule</th><th>Result</th>"
+            f"<th>Detail</th></tr></thead><tbody>{rows}</tbody></table></div>")
+
+
 def to_html(rep: Report) -> str:
     e = html.escape
     rows, trace = [], []
@@ -250,12 +286,17 @@ def to_html(rep: Report) -> str:
         n_skip = len(rep.results) - len(rep.counted)
         mcp = (f"<span><b>{rep.tool_calls}</b> MCP tool calls, {rep.tool_wasted} wasted</span>"
                if rep.tool_calls else "")
+        if rep.web_calls:
+            mcp += f"<span><b>{rep.web_calls}</b> web tool calls, {rep.web_wasted} wasted</span>"
+        notes = "".join(f"<p class='meta'>{e(n)}</p>" for n in rep.notes)
+        if rep.replayed:
+            notes = f"<p class='meta'>Replayed a recorded run: {e(_replay_text(rep))}.</p>" + notes
         body = f"""
 <div class="trace" role="img" aria-label="One bar per scenario: tall means it passed">{''.join(trace)}</div>
 <div class="key"><span><i style="--c:var(--pass)"></i><b>{rep.passed}</b> passed</span>
 <span><i style="--c:var(--fail)"></i><b>{n_fail}</b> failed</span>
 <span><i style="--c:var(--skip)"></i><b>{n_skip}</b> not triggered</span>
-<span><b>{rep.total_calls}</b> AI calls, {rep.wasted_calls} wasted</span>{mcp}</div>
+<span><b>{rep.total_calls}</b> AI calls, {rep.wasted_calls} wasted</span>{mcp}</div>{notes}{_rules_html(rep.rules)}
 <h2>Scenarios</h2>
 <div class="wrap"><table><thead><tr><th>Scenario</th><th class="hide-sm">Expected</th><th>Result</th>
 <th class="hide-sm">Calls</th><th class="hide-sm">Time</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>

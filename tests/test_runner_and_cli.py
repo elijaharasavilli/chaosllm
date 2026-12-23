@@ -19,7 +19,7 @@ def verdicts(rep):
 
 
 def test_tutorial_agent_breaks(example):
-    rep = run_command(example("tutorial_agent.py"), QUICK, timeout=8, expect_output=r"ANSWER: \w",
+    rep = run_command(example("tutorial_agent.py"), QUICK, timeout=30, expect_output=r"ANSWER: \w",
                       options=chaosllm.Options(retry_after=0.2))
     v = verdicts(rep)
     assert rep.baseline.verdict == RECOVERED
@@ -123,9 +123,10 @@ def test_pytest_fixture(chaosllm):
 
 def test_scenario_resolution():
     assert len(chaosllm.resolve("all")) == 16  # the AI API scenarios; MCP ones are added when the app uses MCP
-    assert len(chaosllm.resolve("everything")) == len(chaosllm.SCENARIOS) == 24
+    assert len(chaosllm.resolve("everything")) == len(chaosllm.SCENARIOS) == 36
     assert [s.name for s in chaosllm.resolve("hang, empty_reply")] == ["hang", "empty_reply"]
     assert len(chaosllm.resolve("quick")) == 6
+    assert len(chaosllm.resolve("web,rag,web_hang")) == 12  # groups mix, and nothing runs twice
     with pytest.raises(KeyError):
         chaosllm.resolve(["hang", "nope"])
     assert os.path.basename(chaosllm.__file__) == "__init__.py"

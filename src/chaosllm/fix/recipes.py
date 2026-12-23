@@ -54,7 +54,7 @@ RECIPES: dict[str, Recipe] = {r.key: r for r in [
         ),
         "resp = requests.post(url, json=body, headers=headers, timeout=(10, 120))",
         "A server that never answers must make the call fail within the timeout.",
-        ("hang", "mcp_hang"),
+        ("hang", "mcp_hang", "web_hang"),
     ),
     Recipe(
         "empty_choices",

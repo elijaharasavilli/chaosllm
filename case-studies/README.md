@@ -1,5 +1,8 @@
 # Case studies
 
+**New: [how 7 agent frameworks survive a bad day](frameworks.md)** (LangChain, CrewAI, Pydantic AI, LlamaIndex, OpenAI
+Agents SDK, Agno and Haystack, default settings).
+
 ChaosLLM run on my own production app and on three popular open source LLM tools.
 All runs use mock mode (no real API, no cost). Tested 11 Dec 2026.
 

@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from chaosllm.fix.finders import scan_path
-from chaosllm.scenarios import MCP_SCENARIOS, SCENARIOS
+from chaosllm.scenarios import SCENARIOS
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
@@ -33,8 +33,9 @@ def test_marked_lines_are_what_scan_finds():
 def test_every_scenario_has_its_own_crash():
     shown = [text(s) for s in re.findall(r'class="shot".*?<span>(.*?)</span>', PAGE, re.S)]
     real = [re.sub(r" \((429|503|400|404|mixed)\)$", "", s.title)
-            for s in [*[x for x in SCENARIOS.values() if x.layer != "mcp"], *MCP_SCENARIOS.values()]]
-    assert shown == real and len(shown) == 24
+            for s in SCENARIOS.values()]
+    assert shown == real and len(shown) == 36
+    assert f"{len(real)} ways" in PAGE and f"{len(real)} crash tests" in PAGE
 
 
 def test_files_the_page_uses_exist():

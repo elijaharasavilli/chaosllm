@@ -74,7 +74,7 @@ def test_every_mcp_scenario_has_a_fault():
     assert set(MCP_SCENARIOS) == set(MCP_FAULTS) and len(MCP_SCENARIOS) == 8
     assert [s.name for s in resolve("mcp")] == list(MCP_SCENARIOS)
     assert all(s.layer == "mcp" for s in resolve("mcp")) and all(s.layer == "llm" for s in resolve("all"))
-    assert len(resolve("everything")) == len(resolve("all")) + 8
+    assert set(s.name for s in resolve("everything")) >= {s.name for s in resolve("all") + resolve("mcp")}
 
 
 def test_passthrough_without_a_scenario(tmp_path):

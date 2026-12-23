@@ -61,7 +61,7 @@ function choose(el) {
 }
 picks.forEach((p) => p.addEventListener("click", () => choose(p)));
 
-/* ---------- 24 small crashes ---------- */
+/* ---------- 36 small crashes ---------- */
 $$(".shot").forEach((el, i) => {
   const { code, verdict } = el.dataset;
   const stage = new Stage($("canvas", el), 0.62, 1300, (W, H, dpr) => {

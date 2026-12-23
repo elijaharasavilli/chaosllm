@@ -1,8 +1,9 @@
 """The chaos proxy: an OpenAI-compatible HTTP server that misbehaves on purpose.
 
-Point your app's base URL at `proxy.url` (it ends in /v1). Two modes:
+Point your app's base URL at `proxy.url` (it ends in /v1). Three modes:
   * mock        - answers come from a built-in fake LLM (free, offline, repeatable)
   * passthrough - healthy requests are forwarded to a real API (your key is passed through)
+  * replay      - answers come from a recording of a real run (see recording.py)
 """
 
 from __future__ import annotations
@@ -17,11 +18,13 @@ from typing import Any
 
 import httpx
 
+from . import embeddings as emb
 from . import formats as fmts
-from . import mock
+from . import mock, sse
 from ._version import __version__
 from .dashboard import PAGE as DASHBOARD_PAGE
 from .faults import Ctx, Delay, Drop, ErrorReply, Fault, Hang, Mutate, TruncateStream
+from .recording import Player, Recording
 
 
 @dataclass
@@ -51,6 +54,8 @@ class Stats:
     apis: dict[str, int] = field(default_factory=dict)
     max_request_bytes: int = 0
     wasted_calls: int = 0  # calls with no usable answer: errors, drops, hangs, cut streams, broken bodies
+    embeddings: int = 0  # embedding requests (counted apart from the AI answers)
+    embedding_faults: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -69,12 +74,19 @@ class ChaosProxy:
         port: int = 0,
         mock_answer: str = mock.DEFAULT_ANSWER,
         upstream_timeout: float = 120.0,
+        player: Player | None = None,
     ):
-        if mode not in ("mock", "passthrough"):
-            raise ValueError("mode must be 'mock' or 'passthrough'")
+        if mode not in ("mock", "passthrough", "replay"):
+            raise ValueError("mode must be 'mock', 'passthrough' or 'replay'")
+        if mode == "replay" and player is None:
+            raise ValueError("replay mode needs a recording: player=Player(Recording.load(path))")
         if mode == "passthrough" and not upstream:
             raise ValueError("passthrough mode needs an upstream URL, e.g. https://api.openai.com/v1")
         self.faults = list(faults or [])
+        self.embedding_faults: list[Fault] = []  # faults for embeddings requests, which are counted apart
+        self.player = player
+        self.recorder: Recording | None = None  # set it to write down every healthy answer
+        self.embedding_records: list[RequestRecord] = []
         self.mode = mode
         self.upstream = (upstream or "").rstrip("/")
         self.host, self._port = host, port
@@ -138,6 +150,7 @@ class ChaosProxy:
     def reset(self) -> None:
         with self._lock:
             self.records.clear()
+            self.embedding_records.clear()
             self._count = 0
             self._first_model = None
             self._t0 = time.monotonic()
@@ -163,6 +176,7 @@ class ChaosProxy:
     def stats(self) -> Stats:
         with self._lock:
             recs = list(self.records)
+            embedded = list(self.embedding_records)
         outcomes: dict[str, int] = {}
         apis: dict[str, int] = {}
         for r in recs:
@@ -200,6 +214,8 @@ class ChaosProxy:
             apis=apis,
             wasted_calls=sum(1 for r in recs if r.outcome != "200" or r.broken),
             max_request_bytes=max((r.bytes_in for r in recs), default=0),
+            embeddings=len(embedded),
+            embedding_faults=sum(1 for r in embedded if r.fault),
         )
 
     # ------------------------------------------------------------------ fault selection
@@ -234,6 +250,35 @@ class ChaosProxy:
         except ValueError:
             data = None
         return resp.status_code, data, resp.content
+
+    def offline_answer(self, chat_body: dict[str, Any]) -> dict[str, Any]:
+        """A chat answer without a real API: from the recording if there is one, else from the fake LLM."""
+        if self.player is not None and (found := self.player.answer(chat_body)):
+            return {**found, "model": chat_body.get("model") or found.get("model")}
+        return mock.complete(chat_body, self.mock_answer)
+
+    def record_answer(self, req: _Request, chat: dict[str, Any] | None) -> None:
+        if self.recorder is not None and chat and chat.get("choices"):
+            self.recorder.add_llm(req.fmt.name, req.ctx.body, chat)
+
+    def embed(self, kind: str, body: dict[str, Any], path: str, query: str,
+              headers: dict[str, str]) -> tuple[int, Any]:
+        """(status, answer) for one healthy embeddings request."""
+        texts = emb.texts_of(kind, body)
+        if self.mode == "passthrough":
+            keep_path = kind != "openai" or "/openai/deployments/" in path
+            url = f"{self.upstream}{path}" + (f"?{query}" if query else "") if keep_path else f"{self.upstream}/embeddings"
+            r = httpx.post(url, json=body, headers=headers, timeout=self.upstream_timeout)
+            if self.recorder is not None and r.status_code == 200:
+                self.recorder.add_embedding(texts, emb.vectors_in(kind, r.json()))
+            return r.status_code, r.content
+        size = emb.dimensions_of(kind, body) or (self.player.dimensions if self.player else None) or (
+            emb.DEFAULT_DIMENSIONS if kind == "openai" else emb.GEMINI_DIMENSIONS)
+        vectors = [(self.player.vector(t) if self.player else None) or emb.pack(emb.fake_vector(t, size))
+                   for t in texts]
+        if self.recorder is not None:
+            self.recorder.add_embedding(texts, vectors)
+        return 200, emb.reply(kind, body, vectors)
 
 
 _FORWARD = ("authorization", "api-key", "x-api-key", "openai-organization", "openai-project", "x-goog-api-key",
@@ -337,11 +382,14 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path, _, query = self.path.partition("?")
         path = path.rstrip("/")
+        if kind := emb.kind_of(path):
+            self._embeddings(kind, path, query)
+            return
         fmt = fmts.detect(path)
         if fmt is None:
             self._send_json(404, {"error": {"message": f"ChaosLLM does not fake {path}. It speaks OpenAI chat "
-                                            "completions, OpenAI Responses, Azure OpenAI, Claude Messages and "
-                                            "Gemini generateContent.", "type": "not_found"}})
+                                            "completions, OpenAI Responses, Azure OpenAI, Claude Messages, "
+                                            "Gemini generateContent and embeddings.", "type": "not_found"}})
             return
         body = self._read_json_body()
         if body is None:
@@ -360,6 +408,36 @@ class _Handler(BaseHTTPRequestHandler):
         outcome, retry_after = self._serve(req, delay, action, rec)
         with proxy._lock:
             rec.outcome, rec.retry_after, rec.finished = outcome, retry_after, proxy._now()
+
+    def _embeddings(self, kind: str, path: str, query: str) -> None:
+        """Embeddings requests are counted apart, so 'the first call' of a scenario is always an AI answer."""
+        body = self._read_json_body()
+        if body is None:
+            return
+        proxy = self.proxy
+        model = str(body.get("model") or path.rpartition("/")[2].partition(":")[0])
+        with proxy._lock:
+            n = len(proxy.embedding_records) + 1
+            rec = RequestRecord(n=n, started=proxy._now(), finished=proxy._now(), model=model, stream=False,
+                                fault=None, outcome="in_progress", api="embeddings")
+            proxy.embedding_records.append(rec)
+        ctx = Ctx(n=n, model=model, body=body, stream=False, first_model=model)
+        hit = next((f for f in proxy.embedding_faults if f.when(ctx)), None)
+        try:
+            if hit is not None and isinstance(hit.action, ErrorReply):
+                fmt = fmts.BY_NAME["openai" if kind == "openai" else "gemini"]
+                status, answer, extra = fmt.error(hit.action, model)
+                rec.fault = hit.name
+            else:
+                status, answer = proxy.embed(kind, body, path, query, _forward_headers(self))
+                extra = {}
+        except httpx.HTTPError as e:
+            status, answer, extra = 502, {"error": {"message": f"upstream error: {e}", "type": "proxy_error"}}, {}
+        rec.outcome, rec.finished = str(status), proxy._now()
+        try:
+            self._send_json(status, answer, extra)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            rec.outcome = "client_closed"
 
     def _read_json_body(self) -> dict[str, Any] | None:
         """Parse the request body, or answer 400 and return None."""
@@ -399,7 +477,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._drop()
             else:
                 outcome = self._answer(req, action)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             outcome = outcome if outcome != "200" else "client_closed"
         except httpx.HTTPError as e:
             outcome = "502"
@@ -431,7 +509,8 @@ class _Handler(BaseHTTPRequestHandler):
             if done:
                 return done
         else:
-            chat = mock.complete(req.ctx.body, proxy.mock_answer)
+            chat = proxy.offline_answer(req.ctx.body)
+            proxy.record_answer(req, chat)
         if mutate:
             chat = mutate.fn(chat, req.ctx.body)
         if not stream:
@@ -447,7 +526,7 @@ class _Handler(BaseHTTPRequestHandler):
         headers = _forward_headers(self)
         url = fmt.upstream_url(proxy.upstream, req.path, req.query, stream and not mutate)
         if stream and not mutate:  # stream straight through from the real API, cutting it if asked
-            return None, self._pipe_stream(url, req.body, headers, truncate)
+            return None, self._pipe_stream(req, url, headers, truncate)
         resp = httpx.post(url, json=fmt.non_stream_body(req.body), headers=headers, timeout=proxy.upstream_timeout)
         try:
             native = resp.json()
@@ -457,6 +536,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._mark(req, str(resp.status_code))
             self._send_json(resp.status_code, resp.content)
             return None, str(resp.status_code)
+        proxy.record_answer(req, fmt.chat_from_native(native))
         if not mutate and not stream:
             self._mark(req, "200")
             self._send_json(200, resp.content)
@@ -478,8 +558,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         return "200"
 
-    def _pipe_stream(self, url: str, body: dict[str, Any], headers: dict[str, str], truncate: Any) -> str:
-        with httpx.stream("POST", url, json=body, headers=headers, timeout=self.proxy.upstream_timeout) as r:
+    def _pipe_stream(self, req: _Request, url: str, headers: dict[str, str], truncate: Any) -> str:
+        seen: list[str] = []
+        with httpx.stream("POST", url, json=req.body, headers=headers, timeout=self.proxy.upstream_timeout) as r:
             if r.status_code != 200:
                 self._send_json(r.status_code, r.read())
                 return str(r.status_code)
@@ -489,12 +570,15 @@ class _Handler(BaseHTTPRequestHandler):
                 if truncate and line.startswith("data:") and events >= truncate.after_chunks:
                     self._drop()
                     return "truncated"
+                seen.append(line)
                 self.wfile.write((line + "\n").encode())
                 if line.startswith("data:"):
                     events += 1
                 if not line:
                     self.wfile.flush()
             self.wfile.flush()
+        if self.proxy.recorder is not None and (native := sse.rebuild(req.fmt.name, seen)):
+            self.proxy.record_answer(req, req.fmt.chat_from_native(native))
         return "200"
 
 

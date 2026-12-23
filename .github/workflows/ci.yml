@@ -32,6 +32,8 @@ jobs:
       - name: Chaos-test the MCP agent (AI scenarios, then the 8 MCP ones are added on their own)
         run: |
           chaosllm run "python examples/mcp_agent.py" --expect "ANSWER: \w" --fail-under 100 -t 40
+      - name: Check the rules in chaosllm.yaml (the RAG agent, its web tools and search, replayed from a recording)
+        run: chaosllm check
       - name: Chaos-test the Node.js agent through npx
         working-directory: examples/node
         run: |

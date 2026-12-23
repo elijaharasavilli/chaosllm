@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from chaosllm import ChaosProxy, run_command
+from chaosllm import ChaosProxy, contract, run_command
 from chaosllm import badge as B
 from chaosllm.cli import main
 from chaosllm.initcmd import init
@@ -72,18 +72,18 @@ def test_cli_run_writes_badge(tmp_path, capsys):
 # ------------------------------------------------------------------ init
 def test_init_writes_valid_workflow(tmp_path):
     yaml = pytest.importorskip("yaml")
-    [path] = init("python agent.py", 80, r"ANSWER: \w", str(tmp_path))
+    rules, path = init("python agent.py", 80, r"ANSWER: \w", str(tmp_path))
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     step = data["jobs"]["chaos"]["steps"][-1]
     assert step["uses"].startswith("elijaharasavilli/chaosllm@v0")
-    assert step["with"] == {"command": "python agent.py", "fail-under": "80", "expect": r"ANSWER: \w"}
+    assert step["with"] == {"config": "chaosllm.yaml"} and Path(rules).name == "chaosllm.yaml"
+    c = contract.load(rules)
+    assert (c.app, c.min_score, c.expect) == ("python agent.py", 80, r"ANSWER: \w")
 
 
 def test_init_refuses_to_overwrite_and_handles_quotes(tmp_path):
-    yaml = pytest.importorskip("yaml")
-    [path] = init("python a.py --name 'x'", 70, "", str(tmp_path))
-    step = yaml.safe_load(Path(path).read_text(encoding="utf-8"))["jobs"]["chaos"]["steps"][-1]
-    assert step["with"]["command"] == "python a.py --name 'x'"
+    rules, _ = init("python a.py --name 'x'", 70, "", str(tmp_path))
+    assert contract.load(rules).app == "python a.py --name 'x'"
     with pytest.raises(FileExistsError):
         init("python a.py", 70, "", str(tmp_path))
     init("python b.py", 70, "", str(tmp_path), force=True)
@@ -126,7 +126,7 @@ def test_action_yml_is_well_formed():
     a = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
     assert a["runs"]["using"] == "composite"
     assert {"command", "fail-under", "scenarios", "expect", "timeout"} <= set(a["inputs"])
-    assert a["inputs"]["command"]["required"] is True
+    assert a["inputs"]["command"]["required"] is False and a["inputs"]["config"]["default"] == "chaosllm.yaml"
     script = next(s["run"] for s in a["runs"]["steps"] if s.get("id") == "run")
     assert "${{ inputs" not in script  # inputs reach the script through env vars only (no injection)
 

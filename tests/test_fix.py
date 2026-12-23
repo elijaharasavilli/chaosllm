@@ -756,3 +756,21 @@ def test_fixes_html_page(tmp_path):
     import re as _re
     data = json.loads(_re.search(r"const P=(\[.*?\]);document", text, _re.S).group(1).replace("<\\/", "</"))
     assert len(data) == 4 and data[0].startswith("## Fix:")
+
+
+# ------------------------------------------------------------------ false alarms seen in real projects (0.4)
+def test_scan_ignores_names_that_only_look_like_the_problem():
+    own_object = "import openai\ndef compact(requests):\n    requests.request('compaction')\n"
+    assert scan_source(own_object) == []
+    fixed_names = ("def wire(tools, call):\n    # tool_calls\n    for name in ('a', 'b'):\n"
+                   "        tools.functions[name].hook = 1\n")
+    assert scan_source(fixed_names) == []
+    plain_job = "import json\ndef restore(arguments):\n    return json.loads(arguments)\n"
+    assert scan_source(plain_job) == []
+
+
+def test_scan_still_finds_the_real_ones():
+    code = ("import json, openai\nimport requests\ndef run_tool(tools, tool_call):\n"
+            "    name = tool_call.function.name\n    page = requests.get('https://x')\n"
+            "    return tools[name](**json.loads(tool_call.function.arguments))\n")
+    assert {f.rule for f in scan_source(code)} == {"requests_timeout", "unknown_tool", "tool_json"}

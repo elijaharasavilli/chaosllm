@@ -1,8 +1,10 @@
-"""`chaosllm init`: write a ready-to-use GitHub workflow so every push gets chaos-tested."""
+"""`chaosllm init`: write chaosllm.yaml and a GitHub workflow that checks it on every push."""
 
 from __future__ import annotations
 
 import os
+
+from .contract import DEFAULT_FILE, template
 
 WORKFLOW = """name: ChaosLLM
 on:
@@ -25,21 +27,21 @@ jobs:
       # - run: pip install -r requirements.txt
       - uses: elijaharasavilli/chaosllm@v0
         with:
-          command: '{command}'
-          fail-under: '{fail_under}'
-          expect: '{expect}'
+          config: chaosllm.yaml
 """
 
 
 def init(command: str, fail_under: float, expect: str, directory: str = ".", force: bool = False) -> list[str]:
-    """Create .github/workflows/chaosllm.yml. Returns the list of files written."""
-    path = os.path.join(directory, ".github", "workflows", "chaosllm.yml")
-    if os.path.exists(path) and not force:
-        raise FileExistsError(f"{path} already exists (use --force to overwrite)")
+    """Create chaosllm.yaml and .github/workflows/chaosllm.yml. Returns the files written."""
     if "\n" in command or "\n" in expect:
-        raise ValueError("command and --expect must be one line; edit the workflow file by hand afterwards")
-    command, expect = command.replace("'", "''"), expect.replace("'", "''")  # YAML single-quote escape
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(WORKFLOW.format(command=command, fail_under=f"{fail_under:g}", expect=expect))
-    return [path]
+        raise ValueError("command and --expect must be one line; edit chaosllm.yaml by hand afterwards")
+    files = {os.path.join(directory, DEFAULT_FILE): template(command, expect, fail_under),
+             os.path.join(directory, ".github", "workflows", "chaosllm.yml"): WORKFLOW}
+    for path in files:
+        if os.path.exists(path) and not force:
+            raise FileExistsError(f"{path} already exists (use --force to overwrite)")
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    return list(files)

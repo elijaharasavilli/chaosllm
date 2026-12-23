@@ -18,8 +18,10 @@ from .faults import (  # noqa: E402
     WithTools,
 )
 from .proxy import ChaosProxy  # noqa: E402
+from .recording import Player, Recording  # noqa: E402
 from .runner import GracefulFailure, Report, run_command, run_function  # noqa: E402
 from .scenarios import SCENARIOS, Options, Scenario, resolve  # noqa: E402
+from .tool_proxy import Tool, ToolChaos  # noqa: E402
 
 
 def proxy(scenario: str | list[str] | None = None, **kwargs) -> ChaosProxy:
@@ -38,6 +40,6 @@ def proxy(scenario: str | list[str] | None = None, **kwargs) -> ChaosProxy:
 
 __all__ = [
     "Always", "Calls", "ChaosProxy", "Delay", "Drop", "ErrorReply", "EveryOther", "Fault", "FirstN",
-    "GracefulFailure", "Hang", "Mutate", "OnFirstModel", "Options", "Probability", "Report", "SCENARIOS",
-    "Scenario", "TruncateStream", "WithTools", "proxy", "resolve", "run_command", "run_function", "__version__",
+    "GracefulFailure", "Hang", "Mutate", "OnFirstModel", "Options", "Player", "Probability", "Recording", "Report", "SCENARIOS",
+    "Scenario", "Tool", "ToolChaos", "TruncateStream", "WithTools", "proxy", "resolve", "run_command", "run_function", "__version__",
 ]

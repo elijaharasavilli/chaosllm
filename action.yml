@@ -7,8 +7,13 @@ branding:
 
 inputs:
   command:
-    description: "How to start your app, e.g. python agent.py"
-    required: true
+    description: "How to start your app, e.g. python agent.py. Leave it empty to use the rules file (see config)"
+    required: false
+    default: ""
+  config:
+    description: "Rules file to check when no command is given (chaosllm.yaml by default). It holds the app, the scenarios and the rules, so the inputs scenarios, fail-under, expect, timeout, replay, tools, search and shell are not used"
+    required: false
+    default: "chaosllm.yaml"
   scenarios:
     description: "all, quick, or a comma separated list (see chaosllm list)"
     required: false
@@ -25,6 +30,18 @@ inputs:
     description: "Seconds before one run counts as hung"
     required: false
     default: "60"
+  replay:
+    description: "Answer from a recording made with 'chaosllm record' (path to the file)"
+    required: false
+    default: ""
+  tools:
+    description: "Web tools to break, one NAME=https://address per line"
+    required: false
+    default: ""
+  search:
+    description: "Document search services to break, one NAME=https://address per line"
+    required: false
+    default: ""
   python-version:
     description: "Leave empty to use the Python already set up in your job (where your app's packages are). Set it only if your job has no Python yet."
     required: false
@@ -92,12 +109,23 @@ runs:
         CHAOS_EXPECT: ${{ inputs.expect }}
         CHAOS_TIMEOUT: ${{ inputs.timeout }}
         CHAOS_SHELL: ${{ inputs.shell }}
+        CHAOS_CONFIG: ${{ inputs.config }}
+        CHAOS_REPLAY: ${{ inputs.replay }}
+        CHAOS_TOOLS: ${{ inputs.tools }}
+        CHAOS_SEARCH: ${{ inputs.search }}
       run: |
         # Inputs come in through env vars (never pasted into the script), so odd characters are safe.
-        args=(run "$CHAOS_COMMAND" -s "$CHAOS_SCENARIOS" -t "$CHAOS_TIMEOUT" --fail-under "$CHAOS_FAIL_UNDER"
-              -o chaos-report.html -o chaos-report.md -o chaos-report.json --badge chaos-badge.svg)
-        if [ -n "$CHAOS_EXPECT" ]; then args+=(--expect "$CHAOS_EXPECT"); fi
-        if [ "$CHAOS_SHELL" = "true" ]; then args+=(--shell); fi
+        out=(-o chaos-report.html -o chaos-report.md -o chaos-report.json --badge chaos-badge.svg)
+        if [ -z "$CHAOS_COMMAND" ]; then
+          args=(check "$CHAOS_CONFIG" "${out[@]}")
+        else
+          args=(run "$CHAOS_COMMAND" -s "$CHAOS_SCENARIOS" -t "$CHAOS_TIMEOUT" --fail-under "$CHAOS_FAIL_UNDER" "${out[@]}")
+          if [ -n "$CHAOS_EXPECT" ]; then args+=(--expect "$CHAOS_EXPECT"); fi
+          if [ -n "$CHAOS_REPLAY" ]; then args+=(--replay "$CHAOS_REPLAY"); fi
+          while IFS= read -r line; do if [ -n "$line" ]; then args+=(--tool "$line"); fi; done <<< "$CHAOS_TOOLS"
+          while IFS= read -r line; do if [ -n "$line" ]; then args+=(--search "$line"); fi; done <<< "$CHAOS_SEARCH"
+          if [ "$CHAOS_SHELL" = "true" ]; then args+=(--shell); fi
+        fi
         set +e
         python -m chaosllm "${args[@]}"
         code=$?

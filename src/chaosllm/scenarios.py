@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import faults as F
+from . import tool_faults as T
 from .faults import Fault
 
 RECOVER = "recover"  # the app must still finish the task
@@ -23,8 +24,10 @@ class Scenario:
     max_requests: int | None = None  # more than this = hammering the API
     check_retry_after: bool = False
     tags: list[str] = field(default_factory=list)
-    layer: str = "llm"  # "llm" = faults in the AI API calls, "mcp" = faults in MCP tool calls
+    layer: str = "llm"  # llm = the AI API, mcp = MCP tools, web = tools over HTTP, rag = document search
     max_tool_calls: int | None = None  # more MCP tool calls than this = hammering the tool
+    max_extra_calls: int | None = None  # more web tool calls than a healthy run plus this = hammering the tool
+    embeddings: bool = False  # the faults hit the embeddings API, not the AI answers
     max_request_bytes: int | None = None  # a bigger LLM request means a huge tool result went in uncut
 
     def faults(self, opts: Options | None = None) -> list[Fault]:
@@ -215,33 +218,112 @@ MCP_SCENARIOS: dict[str, Scenario] = {s.name: s for s in [
        "(no traceback, no hang).", max_tool_calls=6),
 ]}
 
+
+
+def _w(name: str, title: str, what: str, expect: str, fix: str, build: Callable[[Options], list[Fault]],
+       layer: str = "web", **k) -> Scenario:
+    return Scenario(name, title, what, expect, fix, build, layer=layer, tags=[layer], **k)
+
+
+WEB_SCENARIOS: dict[str, Scenario] = {s.name: s for s in [
+    _w("web_slow_tool", "Web tool: slow",
+       "Every call to your web tools answers a few seconds late (default 4 s).", RECOVER,
+       "Give tool calls a timeout that is longer than normal slow answers (for example 15 to 30 s), not 2 or 3 s.",
+       lambda o: [Fault(f"tool latency +{o.slow_seconds:g}s", F.Always(), F.Delay(o.slow_seconds))]),
+    _w("web_tool_error", "Web tool: server error (503)",
+       "The first 2 web tool calls fail with HTTP 503.", RECOVER,
+       "Check the status code before you read the reply. Retry 5xx answers, then tell the model the tool failed.",
+       lambda o: [Fault("tool unavailable (503)", F.FirstN(2), F.ErrorReply(503, "Service temporarily unavailable"))],
+       max_extra_calls=8),
+    _w("web_rate_limit", "Web tool: rate limit (429)",
+       "The first 2 web tool calls get HTTP 429 with a Retry-After header.", RECOVER,
+       "Tools have rate limits too: wait at least the Retry-After time, then retry.",
+       lambda o: [Fault("tool rate limit (429)", F.FirstN(2), F.ErrorReply(
+           429, "Too many requests", retry_after=o.retry_after))],
+       max_extra_calls=8, check_retry_after=True),
+    _w("web_hang", "Web tool: hung",
+       "The first web tool call is accepted but never answered.", RECOVER,
+       "Set a timeout on every HTTP call a tool makes (requests waits forever by default) and retry after it fires.",
+       lambda o: [Fault("tool hang", F.FirstN(1), F.Hang(o.hang_seconds))], max_extra_calls=8),
+    _w("web_drop", "Web tool: dropped connection",
+       "The first web tool call's connection is closed with no reply.", RECOVER,
+       "Catch connection errors from tools, not only bad status codes, and retry once or twice.",
+       lambda o: [Fault("tool connection dropped", F.FirstN(1), F.Drop())], max_extra_calls=8),
+    _w("web_html_page", "Web tool: web page instead of data",
+       "The first 2 web tool calls return HTTP 200 with a sign-in page instead of data.", RECOVER,
+       "A 200 is not proof of good data. Parse the reply inside try/except (or check its Content-Type) and treat a "
+       "web page as a failed call.",
+       lambda o: [Fault("web page instead of data", F.FirstN(2), T.ChangeReply(T.html_page, "html page"))],
+       max_extra_calls=8),
+    _w("web_huge_result", "Web tool: huge result",
+       "The first web tool call returns about 1 MB, far more than a model can read.", RECOVER,
+       "Cut tool results before they go to the model (for example the first 20,000 characters) and say they were cut.",
+       lambda o: [Fault("huge tool result", F.FirstN(1), T.ChangeReply(T.huge, "huge result"))],
+       max_request_bytes=300_000),
+    _w("web_tool_down", "Web tool: down for good",
+       "Every web tool call fails with HTTP 503 for the whole run.", GRACEFUL,
+       "Cap the retries, then tell the model the tool is unavailable or stop with a clear message.",
+       lambda o: [Fault("tool down (503)", F.Always(), F.ErrorReply(503, "Service unavailable"))],
+       max_extra_calls=12),
+]}
+
+RAG_SCENARIOS: dict[str, Scenario] = {s.name: s for s in [
+    _w("rag_no_results", "Search: no results",
+       "Every document search works but finds nothing.", GRACEFUL,
+       "Check for an empty list before you read results[0], and say that nothing was found instead of guessing.",
+       lambda o: [Fault("search finds nothing", T.OnSearch(), T.ChangeReply(T.no_results, "no results"))],
+       layer="rag"),
+    _w("rag_blank_document", "Search: document without text",
+       "The best hit of every search comes back with its text set to null.", RECOVER,
+       "Skip documents that have no text before you join them into the prompt.",
+       lambda o: [Fault("document without text", T.OnSearch(), T.ChangeReply(T.blank_document, "blank document"))],
+       layer="rag"),
+    _w("rag_index_missing", "Search: index missing (404)",
+       "Every search answers 404 'index not found', like after a failed re-index.", GRACEFUL,
+       "Don't retry a 404. Stop with a clear message (or answer without documents and say so).",
+       lambda o: [Fault("index not found (404)", T.OnSearch(), F.ErrorReply(404, "Index not found"))],
+       layer="rag", max_extra_calls=4),
+    _w("rag_embeddings_error", "Embeddings: overloaded (503)",
+       "The first 2 embeddings calls fail with HTTP 503.", RECOVER,
+       "Retry embeddings calls the same way as AI answers: backoff on 429, 5xx and network errors.",
+       lambda o: [Fault("embeddings overloaded (503)", F.FirstN(2), F.ErrorReply(
+           503, "The model is overloaded. Please try again later.", "server_error", "overloaded"))],
+       layer="rag", embeddings=True),
+]}
+
 LLM_SCENARIOS = dict(SCENARIOS)
-SCENARIOS.update(MCP_SCENARIOS)
+for _more in (MCP_SCENARIOS, WEB_SCENARIOS, RAG_SCENARIOS):
+    SCENARIOS.update(_more)
 
 DEFAULT_SET = list(LLM_SCENARIOS)
 QUICK_SET = ["rate_limit_burst", "server_flaky", "hang", "connection_drop", "malformed_tool_args", "full_outage"]
 MCP_SET = list(MCP_SCENARIOS)
 MCP_QUICK_SET = ["mcp_tool_error", "mcp_hang", "mcp_server_crash"]
+WEB_SET = list(WEB_SCENARIOS)
+WEB_QUICK_SET = ["web_tool_error", "web_hang", "web_tool_down"]
+RAG_SET = [n for n, s in RAG_SCENARIOS.items() if not s.embeddings]
+RAG_QUICK_SET = ["rag_no_results"]
+EMBEDDINGS_SET = [n for n, s in RAG_SCENARIOS.items() if s.embeddings]
+GROUPS = {"all": DEFAULT_SET, "quick": QUICK_SET, "mcp": MCP_SET, "web": WEB_SET, "rag": RAG_SET + EMBEDDINGS_SET,
+          "everything": list(SCENARIOS)}
+
+
+def extras(quick: bool, *, mcp: bool, web: bool, search: bool, embeddings: bool) -> list[str]:
+    """The scenarios 'all' and 'quick' add for the kinds of calls the baseline run really made."""
+    return ((MCP_QUICK_SET if quick else MCP_SET) * mcp + (WEB_QUICK_SET if quick else WEB_SET) * web
+            + (RAG_QUICK_SET if quick else RAG_SET) * search + EMBEDDINGS_SET * (embeddings and not quick))
 
 
 def resolve(names: str | list[str] | None) -> list[Scenario]:
-    """'all', 'quick', 'mcp', 'everything', a comma list ('hang,empty_reply') or a list of names.
+    """A group ('all', 'quick', 'mcp', 'web', 'rag', 'everything'), a comma list ('hang,empty_reply'), or a list.
 
-    'all' and 'quick' are the AI API scenarios; `chaosllm run` adds the MCP ones on its own when the
-    baseline run shows the app calling MCP tools through `chaosllm mcp`.
+    'all' and 'quick' are the AI API scenarios. `chaosllm run` adds the MCP, web tool and search ones on its own
+    when the baseline run shows the app using them.
     """
-    if names is None or names == "all":
-        picked = DEFAULT_SET
-    elif names == "quick":
-        picked = QUICK_SET
-    elif names == "mcp":
-        picked = MCP_SET
-    elif names == "everything":
-        picked = DEFAULT_SET + MCP_SET
-    elif isinstance(names, str):
-        picked = [x.strip() for x in names.split(",") if x.strip()]
-    else:
-        picked = list(names)
+    if names is None:
+        names = "all"
+    asked = [x.strip() for x in names.split(",") if x.strip()] if isinstance(names, str) else list(names)
+    picked = list(dict.fromkeys(n for a in asked for n in GROUPS.get(a, [a])))  # each scenario once, in order
     unknown = [n for n in picked if n not in SCENARIOS]
     if unknown:
         raise KeyError(f"unknown scenario(s): {', '.join(unknown)}. Run 'chaosllm list' to see all.")

@@ -1,0 +1,13 @@
+# The resilience rules of this repository's own RAG example, checked in CI with: chaosllm check
+version: 1
+
+app: python examples/rag_agent.py
+expect: 'ANSWER: \w'
+timeout: 60
+replay: examples/rag_agent.recording.json   # no key, no internet, no tool server needed
+
+rules:
+  min_score: 100
+  must_pass: [rate_limit_burst, hang, web_hang, web_tool_down, rag_no_results]
+  never: [crashed, hung, wrong_output]
+  max_seconds: 45

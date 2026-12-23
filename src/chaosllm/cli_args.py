@@ -7,6 +7,15 @@ import argparse
 from . import __version__
 
 
+def _tool_options(sp: argparse.ArgumentParser) -> None:
+    """Web tools and document search: --tool and --search."""
+    sp.add_argument("--tool", action="append", default=[], metavar="NAME=URL",
+                    help="also break a web tool: the env var your app reads and the real address, "
+                         "e.g. --tool WEATHER_URL=https://api.example.com; repeatable")
+    sp.add_argument("--search", action="append", default=[], metavar="NAME=URL",
+                    help="the same for a document search or vector database, e.g. --search QDRANT_URL=http://localhost:6333")
+
+
 def _proxy_options(sp: argparse.ArgumentParser) -> None:
     """Options shared by run and serve: how the fake or real API behaves."""
     sp.add_argument("--mode", choices=["mock", "passthrough"], default="mock",
@@ -21,11 +30,13 @@ def _proxy_options(sp: argparse.ArgumentParser) -> None:
 def _add_run(sub) -> None:
     r = sub.add_parser("run", help="run your app under each scenario and score it")
     r.add_argument("command", help='how to start your app, e.g. "python agent.py"')
-    r.add_argument("-s", "--scenarios", default="all", help="all | quick | mcp | everything | comma list (see 'chaosllm list')")
+    r.add_argument("-s", "--scenarios", default="all", help="all | quick | mcp | web | rag | everything | comma list (see 'chaosllm list')")
     r.add_argument("-t", "--timeout", type=float, default=60.0, help="seconds before a run counts as hung")
     r.add_argument("-e", "--env", action="append", default=[],
                    help="extra env var for your app; {url} becomes the proxy URL, e.g. -e MY_BASE_URL={url}")
     r.add_argument("--expect", help="regex the app's stdout must contain for a run to count as recovered")
+    _tool_options(r)
+    r.add_argument("--replay", metavar="FILE", help="answer from a recording made with 'chaosllm record'")
     r.add_argument("-o", "--report", action="append", help="write report (.html, .md or .json); repeatable")
     r.add_argument("--fail-under", type=float, default=0.0, help="exit 1 if the score is below this (for CI)")
     r.add_argument("--badge", action="append",
@@ -37,13 +48,39 @@ def _add_run(sub) -> None:
     _proxy_options(r)
 
 
+def _add_record(sub) -> None:
+    rc = sub.add_parser("record", help="save one real run, to chaos-test it again later with no key and no cost",
+                        description="Runs your app once with no chaos and saves every AI answer, embedding and web "
+                                    "tool reply. Your keys are not saved. Then: chaosllm run ... --replay FILE")
+    rc.add_argument("command", help='how to start your app, e.g. "python agent.py"')
+    rc.add_argument("--upstream", help="the real AI API, e.g. https://api.openai.com/v1 (without it the built-in "
+                                       "fake LLM answers, and only your web tools are real)")
+    rc.add_argument("-o", "--output", default="agent.recording.json", help="where to save it")
+    rc.add_argument("--force", action="store_true", help="overwrite an existing recording")
+    _tool_options(rc)
+    rc.add_argument("-t", "--timeout", type=float, default=300.0, help="stop after this many seconds")
+    rc.add_argument("-e", "--env", action="append", default=[], help="extra env var for your app, like run -e")
+    rc.add_argument("--expect", help="regex the app's stdout must contain")
+    rc.add_argument("--cwd", help="working directory for the app")
+    rc.add_argument("--shell", action="store_true", help="run the command through your shell")
+
+
+def _add_check(sub) -> None:
+    ch = sub.add_parser("check", help="run the app and check it against the rules in chaosllm.yaml (for CI)",
+                        description="Exit code 0: every rule is kept. 1: a rule is broken. 2: the run could not start.")
+    ch.add_argument("file", nargs="?", default="chaosllm.yaml", help="the rules file (default: chaosllm.yaml)")
+    ch.add_argument("-r", "--from-report", help="check an existing JSON report instead of running the app")
+    ch.add_argument("-o", "--report", action="append", help="write report (.html, .md or .json); repeatable")
+    ch.add_argument("--badge", action="append", help="write a score badge (.svg or .json); repeatable")
+
+
 def _add_init(sub) -> None:
-    ini = sub.add_parser("init", help="add a GitHub workflow that chaos-tests your app on every push")
+    ini = sub.add_parser("init", help="add chaosllm.yaml and a GitHub workflow that checks it on every push")
     ini.add_argument("--command", default="python agent.py", help='how to start your app, e.g. "python agent.py"')
     ini.add_argument("--fail-under", type=float, default=70.0, help="fail the build below this score")
     ini.add_argument("--expect", default="", help="regex the app's output must contain")
     ini.add_argument("--dir", default=".", help="project folder (default: current folder)")
-    ini.add_argument("--force", action="store_true", help="overwrite an existing workflow")
+    ini.add_argument("--force", action="store_true", help="overwrite existing files")
 
 
 def _add_mcp(sub) -> None:
@@ -110,6 +147,9 @@ def _add_verify(sub) -> None:
     ve.add_argument("-t", "--timeout", type=float, default=60.0, help="seconds before a run counts as hung")
     ve.add_argument("-e", "--env", action="append", default=[], help="extra env var for your app, like run -e")
     ve.add_argument("--expect", help="regex the app's stdout must contain, like run --expect")
+    _tool_options(ve)
+    ve.add_argument("--replay", metavar="FILE", help="answer from a recording, like run --replay (tools, search and "
+                    "replay are taken from the before report when not given)")
     ve.add_argument("--cwd", help="working directory for the app and the tests")
     ve.add_argument("--shell", action="store_true", help="run the app through your shell")
     ve.add_argument("-o", "--output", help="write the new JSON report here")
@@ -162,6 +202,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="chaosllm", description="Chaos testing for LLM apps and AI agents.")
     p.add_argument("--version", action="version", version=f"chaosllm {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for add in (_add_run, _add_init, _add_mcp, _add_pr_comment, _add_scan, _add_fix, _add_verify, _add_cost, _add_agent, _add_bench, _add_list, _add_serve):
+    for add in (_add_run, _add_record, _add_check, _add_init, _add_mcp, _add_pr_comment, _add_scan, _add_fix, _add_verify,
+                _add_cost, _add_agent, _add_bench, _add_list, _add_serve):
         add(sub)
     return p

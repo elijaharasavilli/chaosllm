@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 
+from .report import _rules_markdown
+
 MARKER = "<!-- chaosllm-score:{score} -->"
 _MARKER_RE = re.compile(r"<!-- chaosllm-score:([0-9.]+|none) -->")
 
@@ -50,6 +52,8 @@ def _facts(rep: dict[str, Any], counted: list[dict[str, Any]]) -> str:
         facts.append(f"{rep['total_calls']} AI calls, {rep.get('wasted_calls', 0)} wasted")
     if rep.get("tool_calls"):
         facts.append(f"{rep['tool_calls']} MCP tool calls, {rep.get('tool_wasted', 0)} wasted")
+    if rep.get("web_calls"):
+        facts.append(f"{rep['web_calls']} web tool calls, {rep.get('web_wasted', 0)} wasted")
     return "  ·  ".join(facts)
 
 
@@ -77,6 +81,7 @@ def build(rep: dict[str, Any], previous: float | None = None, run_url: str | Non
     counted = [r for r in rep.get("results") or [] if r.get("verdict") != "NOT_TRIGGERED"]
     lines = [MARKER.format(score=_num(score)), head, "", _facts(rep, counted)]
     lines += _failed_table([r for r in counted if not r.get("passed")])
+    lines += _rules_markdown(rep.get("rules"))
     if run_url:
         lines += ["", f"[Full report in the job summary]({run_url})"]
     return "\n".join(lines) + "\n"

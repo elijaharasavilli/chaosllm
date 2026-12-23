@@ -63,6 +63,8 @@ h1 em { color: var(--red); }
 
 .tests { background: var(--ink); color: var(--paper); padding-block: clamp(64px, 8.4vw, 120px); }
 .lead { max-width: 760px; margin: clamp(18px, 1.9vw, 26px) 0 clamp(30px, 4.2vw, 60px); font-size: clamp(16.5px, 1.4vw, 20px); color: #a9b9c1; }
+.tests h3 { margin: clamp(44px, 4.6vw, 72px) 0 22px; font: 700 clamp(26px, 2.4vw, 36px)/1 var(--head); }
+.tests h3 small { margin-left: 0.3em; color: #a9b9c1; font-size: 0.72em; }
 .shots { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 38px 20px; }
 .shot { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; }
 .shot canvas { aspect-ratio: 1 / 0.62; background: #1a2d3a; }

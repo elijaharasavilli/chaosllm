@@ -1,12 +1,44 @@
 # Changelog
 
-## Unreleased: the website
+## 0.4.0 (Dec 2026): your own tools, your own conversations, your own rules
+
+### Web tools and document search
+- `--tool NAME=URL` and `--search NAME=URL` (on `run`, `record` and `verify`) put ChaosLLM in front of any web service
+  whose address your app reads from an environment variable. 8 web tool scenarios and 4 for RAG, 36 in total. They are
+  added to `all` and `quick` when the baseline run shows the app using them; `-s web` and `-s rag` run only them.
+- Embeddings: OpenAI, Azure and Gemini requests are answered (before, a RAG app got a 404 in mock mode).
+
+### Record and replay
+- `chaosllm record "python agent.py" --upstream URL` saves one real run; `chaosllm run ... --replay FILE` answers from
+  it. Works for all API formats, with and without streaming. Keys are never written.
+
+### Rules
+- `chaosllm.yaml` and `chaosllm check`: minimum score, scenarios that must pass, results that must never happen, a time
+  and a wasted call limit, and exceptions with a reason and a last day. Shown in every report and in the pull request
+  comment.
+- `chaosllm init` now writes `chaosllm.yaml` too, and the workflow reads it. The Action runs `chaosllm check` when
+  `command` is empty, and has new inputs `config`, `replay`, `tools` and `search`.
+
+### Case study
+- [7 agent frameworks](case-studies/frameworks.md) with their default settings: six of seven were still waiting 60 s
+  after one hung request.
+
+### Also
+- `chaosllm verify` reuses the web tools and the recording of the earlier report. `chaosllm agent` can test web tools,
+  search and recordings too. `-s web,rag` and other mixes of groups work.
+- `chaosllm scan`: fewer false alarms (an own object called `requests`, tool names fixed in the code, a plain variable
+  called `arguments`), found by scanning 20 open source projects.
+- New examples: `rag_agent.py` (100), `rag_tutorial_agent.py` (31.5) and the small `tool_server.py` they use.
+- New dependency: PyYAML, to read the rules file.
+- `runner.grade()` takes `layers=` instead of `mcp=`.
+
+### The website
 
 - https://elijaharasavilli.github.io/chaosllm/ : a sheet of real agent code crashes into each API failure. Plain
   HTML, CSS and JavaScript in `docs/`, no build step. `tests/test_site.py` keeps its code, line numbers and
   scenario names equal to the ones in this repository.
 
-## Unreleased: cleaner code (no behaviour change)
+### Cleaner code (no behaviour change)
 
 Found with RepoRound's review of this repo (84/100 before, 98 after).
 

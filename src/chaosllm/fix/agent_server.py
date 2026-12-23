@@ -39,8 +39,13 @@ TOOLS: list[dict[str, Any]] = [
      "built-in fake LLM, free) and score how it survives. Saves the JSON report for fix_prompts and verify.",
      "inputSchema": {"type": "object", "required": ["command"], "properties": {
          "command": {"type": "string", "description": "how to start the app, e.g. 'python agent.py'"},
-         "scenarios": {"type": "string", "description": "all | quick | comma list (default quick)"},
+         "scenarios": {"type": "string", "description": "all | quick | web | rag | comma list (default quick)"},
          "timeout": {"type": "number", "description": "seconds before a run counts as hung (default 30)"},
+         "tools": {"type": "array", "items": {"type": "string"}, "description": "web tools to break too: "
+                   "NAME=https://address, where NAME is the env var the app reads"},
+         "search": {"type": "array", "items": {"type": "string"},
+                    "description": "document search or vector database, same form"},
+         "replay": {"type": "string", "description": "a recording from 'chaosllm record' to answer from"},
          "cwd": {"type": "string"}, "report": {"type": "string", "description": "where to save the report"}}}},
     {"name": "fix_prompts", "description": "Exact fix instructions for each finding and failing scenario: "
      "where, what's wrong, the known fix, rules, and the checks that prove it.",
@@ -78,10 +83,12 @@ def tool_scan(args: dict[str, Any]) -> str:
 def tool_chaos_run(args: dict[str, Any]) -> str:
     from .. import report as R
     from ..runner import run_command
+    from ..scenarios import GROUPS
     which = args.get("scenarios") or "quick"
     cwd = args.get("cwd")
-    rep = run_command(args["command"], which if which in ("all", "quick", "mcp", "everything") else which.split(","),
-                      timeout=float(args.get("timeout") or 30), cwd=cwd)
+    rep = run_command(args["command"], which if which in GROUPS else which.split(","),
+                      timeout=float(args.get("timeout") or 30), cwd=cwd, tools=args.get("tools"),
+                      search=args.get("search"), replay=args.get("replay"))
     path = _report_path(cwd, args.get("report"))
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     R.write(rep, path)
@@ -115,7 +122,7 @@ def tool_verify(args: dict[str, Any]) -> str:
                                                if r.get("verdict") != "NOT_TRIGGERED")
     tests = run_tests(args["test_command"], cwd=cwd) if args.get("test_command") else None
     after = run_command(args["app_command"], names.split(","), timeout=float(args.get("timeout") or 30),
-                        cwd=cwd).to_dict()
+                        cwd=cwd, **(before.get("setup") or {})).to_dict()
     v = compare(before, after, tests)
     head = ("VERIFIED: " if v.ok else "NOT VERIFIED: ") + v.reason
     tail = f"\n\nTest output (end):\n{tests.tail[-1500:]}" if tests and not tests.passed else ""

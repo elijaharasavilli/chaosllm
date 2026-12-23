@@ -1,0 +1,146 @@
+{
+ "chaosllm_recording": 1,
+ "made_with": "0.4.0",
+ "recorded_at": "2026-12-22",
+ "command": "python examples/rag_agent.py",
+ "tools": {
+  "WEATHER_URL": {
+   "kind": "tool",
+   "path": ""
+  },
+  "SEARCH_URL": {
+   "kind": "search",
+   "path": ""
+  }
+ },
+ "llm": [
+  {
+   "api": "openai",
+   "model": "gpt-4o-mini",
+   "messages": [
+    {
+     "role": "system",
+     "content": "Answer from these documents:\nKerala monsoon: The monsoon reaches Kerala in the first week of June. Carry an umbrella in Kochi until September.\nRajasthan heat: May and June are the hottest months in Rajasthan. In Jaipur, visit the forts early in the morning.\nMeghalaya rain: Shillong and Cherrapunji get some of the heaviest rain in the world between June and August."
+    },
+    {
+     "role": "user",
+     "content": "Should I carry an umbrella in Kochi in June?"
+    }
+   ],
+   "answer": {
+    "id": "chatcmpl-8eebfeab42fc40f0",
+    "object": "chat.completion",
+    "created": 1797958890,
+    "model": "gpt-4o-mini",
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "call_c914cad3edbf",
+         "type": "function",
+         "function": {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Kochi\"}"
+         }
+        }
+       ]
+      },
+      "finish_reason": "tool_calls",
+      "logprobs": null
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 104,
+     "completion_tokens": 1,
+     "total_tokens": 105
+    }
+   }
+  },
+  {
+   "api": "openai",
+   "model": "gpt-4o-mini",
+   "messages": [
+    {
+     "role": "system",
+     "content": "Answer from these documents:\nKerala monsoon: The monsoon reaches Kerala in the first week of June. Carry an umbrella in Kochi until September.\nRajasthan heat: May and June are the hottest months in Rajasthan. In Jaipur, visit the forts early in the morning.\nMeghalaya rain: Shillong and Cherrapunji get some of the heaviest rain in the world between June and August."
+    },
+    {
+     "role": "user",
+     "content": "Should I carry an umbrella in Kochi in June?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "id": "call_c914cad3edbf",
+       "function": {
+        "arguments": "{\"city\": \"Kochi\"}",
+        "name": "get_weather"
+       },
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_c914cad3edbf",
+     "content": "29 C, rain"
+    }
+   ],
+   "answer": {
+    "id": "chatcmpl-08fa69376e4644b0",
+    "object": "chat.completion",
+    "created": 1797958890,
+    "model": "gpt-4o-mini",
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": "Mock answer: the task is complete."
+      },
+      "finish_reason": "stop",
+      "logprobs": null
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 108,
+     "completion_tokens": 9,
+     "total_tokens": 117
+    }
+   }
+  }
+ ],
+ "embeddings": [
+  {
+   "text": "Should I carry an umbrella in Kochi in June?",
+   "vector": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALJfmj4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACyXxo/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACyX5o+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsl+aPgAAAAAAAAAAAAAAALJfmj4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALJfmj4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsl+aPgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACyX5o+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+  }
+ ],
+ "http": [
+  {
+   "tool": "SEARCH_URL",
+   "method": "POST",
+   "path": "/search",
+   "query": "",
+   "body": "{\"limit\": 3, \"vector\": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.30151134729385376, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6030226945877075, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.30151134729385376, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.30151134729385376, 0.0, 0.0, 0.0, 0.30151134729385376, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.30151134729385376, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.30151134729385376, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.30151134729385376, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}",
+   "status": 200,
+   "type": "application/json",
+   "reply": "{\"total\": 3, \"hits\": [{\"id\": 0, \"score\": 0.5957, \"title\": \"Kerala monsoon\", \"text\": \"The monsoon reaches Kerala in the first week of June. Carry an umbrella in Kochi until September.\"}, {\"id\": 1, \"score\": 0.362, \"title\": \"Rajasthan heat\", \"text\": \"May and June are the hottest months in Rajasthan. In Jaipur, visit the forts early in the morning.\"}, {\"id\": 2, \"score\": 0.2462, \"title\": \"Meghalaya rain\", \"text\": \"Shillong and Cherrapunji get some of the heaviest rain in the world between June and August.\"}]}"
+  },
+  {
+   "tool": "WEATHER_URL",
+   "method": "GET",
+   "path": "/weather",
+   "query": "city=Kochi",
+   "body": "",
+   "status": 200,
+   "type": "application/json",
+   "reply": "{\"city\": \"Kochi\", \"temp_c\": 29, \"sky\": \"rain\"}"
+  }
+ ]
+}

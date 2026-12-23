@@ -206,7 +206,7 @@ def test_gemini_blocked_prompt_and_empty_reply():
 
 def test_unknown_path_lists_supported_apis():
     with ChaosProxy([]) as p:
-        r = httpx.post(p.root_url + "/v1/embeddings", json={})
+        r = httpx.post(p.root_url + "/v1/audio/speech", json={})
         assert r.status_code == 404 and "Claude Messages" in r.text and "Gemini" in r.text
 
 

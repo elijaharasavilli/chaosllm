@@ -114,6 +114,8 @@ class _Scanner(ast.NodeVisitor):
                                                       re.I))
         self.tree: ast.AST | None = None
         self.reported_owners: set[tuple[str, str]] = set()
+        # In some files "requests" is a list or an object of the project, not the HTTP library
+        self.has_requests = bool(re.search(r"^\s*(import requests\b|from requests\b|import .*, ?requests\b)", source, re.M))
         self.mentions_quota = "insufficient_quota" in source or "quota" in source.lower()
         self.findings: list[Finding] = []
         self.func_stack: list[ast.AST] = []
@@ -208,7 +210,7 @@ class _Scanner(ast.NodeVisitor):
             self._add("timeout", node, f"{dotted}(...) has no timeout=, so a hung provider blocks for "
                       "LiteLLM's default (600 s).")
         # httpx has a 5 s default; requests has none
-        if self.ai_file and dotted in {"requests.post", "requests.get", "requests.request"} and "timeout" not in kw:
+        if self.ai_file and self.has_requests and dotted in {"requests.post", "requests.get", "requests.request"} and "timeout" not in kw:
             self._add("requests_timeout", node, f"{dotted}(...) has no timeout, so the agent waits "
                       "forever if that server (an AI API or a tool's web service) stops answering.")
 
@@ -216,6 +218,8 @@ class _Scanner(ast.NodeVisitor):
         """Tool-call arguments from the model parsed with json.loads and no try/except."""
         if dotted not in {"json.loads", "loads"} or not node.args:
             return
+        if isinstance(node.args[0], ast.Name) and not re.search(r"tool|function", self._scope_source(), re.I):
+            return  # a plain variable called "arguments" in code that has nothing to do with tools
         arg_src = ast.unparse(node.args[0])
         if re.search(r"argument", arg_src) and not re.search(r"\brow\b|_row\b|record|\bdb\b", arg_src) and \
                 not self._inside_try_catching({"JSONDecodeError", "ValueError", "Exception", "BaseException"}):
@@ -247,6 +251,7 @@ class _Scanner(ast.NodeVisitor):
                 re.search(r"tool_call|function_call|tool_calls|tool_use|\.function\.name", self._scope_source()):
             key_src = ast.unparse(node.slice)
             if not self._guarded_membership(ast.unparse(node.value), key_src) and \
+                    not self._chosen_by_the_code(key_src) and \
                     not self._inside_try_catching({"KeyError", "LookupError", "Exception", "BaseException"}):
                 self._add("unknown_tool", node, f"{ast.unparse(node)} assumes the model only calls tools that "
                           "exist; a made-up tool name raises KeyError.", severity="medium", confidence="medium")
@@ -316,6 +321,18 @@ class _Scanner(ast.NodeVisitor):
                     return True
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and \
                     ast.unparse(n.func.value) == container:
+                return True
+        return False
+
+    def _chosen_by_the_code(self, key: str) -> bool:
+        """Is the name a fixed text or loop value of this function, so the model can't make it up?"""
+        for n in ast.walk(self._scope() or ast.Module([], [])):
+            if isinstance(n, (ast.For, ast.comprehension)) and ast.unparse(n.target) == key and \
+                    isinstance(n.iter, (ast.Tuple, ast.List, ast.Set)) and \
+                    all(isinstance(x, ast.Constant) for x in n.iter.elts):
+                return True
+            if isinstance(n, ast.Assign) and any(ast.unparse(t) == key for t in n.targets) and \
+                    isinstance(n.value, (ast.Constant, ast.JoinedStr)):
                 return True
         return False
 

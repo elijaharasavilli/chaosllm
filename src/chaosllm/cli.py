@@ -1,8 +1,9 @@
-"""Command line: chaosllm run | scan | fix | cost | list | serve | init | mcp | pr-comment."""
+"""Command line: chaosllm run | record | check | scan | fix | cost | list | serve | init | mcp | pr-comment."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -13,7 +14,7 @@ from .cli_args import build_parser
 from .initcmd import init as init_workflow
 from .proxy import ChaosProxy
 from .runner import ScenarioResult, run_command
-from .scenarios import QUICK_SET, SCENARIOS, Options, resolve
+from .scenarios import GROUPS, QUICK_SET, SCENARIOS, Options, resolve
 
 
 def _utf8_console() -> None:
@@ -32,6 +33,8 @@ def _run_args_error(a: argparse.Namespace) -> str:
     """The reason the run can't start, or "" if the arguments are fine."""
     if a.mode == "passthrough" and not a.upstream:
         return "--mode passthrough needs --upstream (e.g. https://api.openai.com/v1)"
+    if a.mode == "passthrough" and a.replay:
+        return "--replay answers from a recording, so it can't be used with --mode passthrough"
     return ""
 
 
@@ -92,16 +95,18 @@ def cmd_run(a: argparse.Namespace) -> int:
         print(f"error: {problem}", file=sys.stderr)
         return 2
     color = R._color_ok()
-    plus = " (+ MCP ones if your app uses chaosllm mcp)" if a.scenarios in ("all", "quick") else ""
-    print(R._c(f"ChaosLLM {__version__}", "1", color) + f"  ·  {len(picked)} scenarios{plus}  ·  mode {a.mode}"
+    plus = " (+ the ones for the tools your app uses)" if a.scenarios in ("all", "quick") else ""
+    mode = f"replay of {a.replay}" if a.replay else a.mode
+    print(R._c(f"ChaosLLM {__version__}", "1", color) + f"  ·  {len(picked)} scenarios{plus}  ·  mode {mode}"
           f"  ·  timeout {a.timeout:g}s each")
     print(f"Target: {a.command}\n")
     try:
         # Keywords stay keywords, so 'all' and 'quick' can add the MCP scenarios when the app uses MCP.
-        which = a.scenarios if a.scenarios in ("all", "quick", "mcp", "everything") else [s.name for s in picked]
+        which = a.scenarios if a.scenarios in GROUPS else [s.name for s in picked]
         rep = run_command(a.command, which, mode=a.mode, upstream=a.upstream,
                           timeout=a.timeout, env=a.env, expect_output=a.expect, options=_options(a),
-                          cwd=a.cwd, skip_baseline=a.no_baseline, on_progress=_progress_printer(color), shell=a.shell)
+                          cwd=a.cwd, skip_baseline=a.no_baseline, on_progress=_progress_printer(color), shell=a.shell,
+                          tools=a.tool, search=a.search, replay=a.replay)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -115,6 +120,71 @@ def cmd_run(a: argparse.Namespace) -> int:
     return 1 if rep.score < a.fail_under else 0
 
 
+def cmd_record(a: argparse.Namespace) -> int:
+    from .runner import RunConfig, record_command
+    if os.path.exists(a.output) and not a.force:
+        print(f"error: {a.output} already exists (use --force to record it again)", file=sys.stderr)
+        return 2
+    cfg = RunConfig(mode="passthrough" if a.upstream else "mock", upstream=a.upstream, timeout=a.timeout, env=a.env,
+                    expect_output=a.expect, cwd=a.cwd, shell=a.shell, tools=a.tool, search=a.search)
+    print(f"Recording one run of: {a.command}  ({a.upstream or 'built-in fake LLM'})\n")
+    try:
+        rec, result, problem = record_command(a.command, cfg)
+        if not problem:
+            rec.save(a.output)
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if problem:
+        print(f"Not saved. {problem.replace('so the scenarios were skipped', 'so there is nothing to record')}",
+              file=sys.stderr)
+        print(result.stderr_tail or result.stdout_tail or result.error, file=sys.stderr)
+        return 2
+    parts = [f"{len(rec.llm)} AI answer(s)"]
+    parts += [f"{len(rec.embeddings)} embedding(s)"] * bool(rec.embeddings)
+    parts += [f"{len(rec.http)} web tool call(s) to {', '.join(rec.tools)}"] * bool(rec.http)
+    print(f"Saved {a.output}: {', '.join(parts)}.")
+    print("API keys are not in it, but your prompts and answers are. Read it before you commit it.\n")
+    print(f'Next:  chaosllm run "{a.command}" --replay {a.output}')
+    return 0
+
+
+def cmd_check(a: argparse.Namespace) -> int:
+    from . import contract as K
+    from .fix.prompts import load_report
+    color = R._color_ok()
+    try:
+        rules = K.load(a.file)
+        if a.from_report:
+            rep, data = None, load_report(a.from_report)
+        else:
+            print(R._c(f"ChaosLLM {__version__} check", "1", color) + f"  ·  {a.file}\nTarget: {rules.app}\n")
+            rep = run_command(rules.app, rules.scenarios, timeout=rules.timeout, env=rules.env,
+                              expect_output=rules.expect, on_progress=_progress_printer(color), shell=rules.shell,
+                              tools=rules.tools, search=rules.search, replay=rules.replay)
+            data = rep.to_dict()
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nstopped.")
+        return 130
+    results = K.evaluate(rules, data)
+    if rep is not None:
+        rep.rules = K.verdict(a.file, results)
+        _print_summary(rep, color)
+        _write_outputs(rep, a)
+    print("\n" + R._c(f"Rules in {a.file}", "1", color))
+    for r in results:
+        print(R._c(f"  {'✔' if r.ok else '✘'} {r.rule}", "32" if r.ok else "31", color) + f"  ({r.detail})")
+    broken = sum(not r.ok for r in results)
+    print("\n" + (R._c("✔ Every rule is kept.", "1;32", color) if not broken else
+                  R._c(f"✘ {broken} rule(s) broken.", "1;31", color)))
+    if data.get("aborted"):
+        return 2
+    return 1 if broken else 0
+
+
 def cmd_init(a: argparse.Namespace) -> int:
     try:
         files = init_workflow(a.command, a.fail_under, a.expect, a.dir, a.force)
@@ -123,9 +193,9 @@ def cmd_init(a: argparse.Namespace) -> int:
         return 2
     for f in files:
         print(f"created {f}")
-    print("\nNext: commit it and push. Every push will now be chaos-tested.\n"
-          "To check by hand first, run:\n"
-          f'  chaosllm run "{a.command}" --fail-under {a.fail_under:g}')
+    print("\nNext: open chaosllm.yaml and check that it fits your app, then run:\n"
+          "  chaosllm check\n"
+          "Commit both files and push. Every push will now be checked.")
     return 0
 
 
@@ -139,6 +209,11 @@ def cmd_list(a: argparse.Namespace) -> int:
           "or -s mcp)\n")
     for s in mcp:
         print(f"{s.name:<22} expect {s.expect:<9} {s.what}")
+    for layer, title, flag in (("web", "web tool", "--tool"), ("rag", "document search", "--search")):
+        found = [s for s in SCENARIOS.values() if s.layer == layer]
+        print(f"\n{len(found)} {title} scenarios  (added automatically with {flag} NAME=URL; or -s {layer})\n")
+        for s in found:
+            print(f"{s.name:<22} expect {s.expect:<9} {s.what}")
     return 0
 
 
@@ -358,9 +433,11 @@ def cmd_verify(a: argparse.Namespace) -> int:
         if not tests.passed:
             print(tests.tail[-800:])
     print(f"Running chaos scenarios again: {names}")
+    same = before.get("setup") or {}  # the web tools and recording of the earlier run, unless given again
     try:
         after_rep = run_command(a.app, names.split(","), timeout=a.timeout, cwd=a.cwd, shell=a.shell,
-                                expect_output=a.expect, env=a.env)
+                                expect_output=a.expect, env=a.env, tools=a.tool or same.get("tools"),
+                                search=a.search or same.get("search"), replay=a.replay or same.get("replay"))
     except (ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -425,7 +502,7 @@ def cmd_agent(a: argparse.Namespace) -> int:
 
 
 COMMANDS = {
-    "run": cmd_run, "init": cmd_init, "mcp": cmd_mcp, "pr-comment": cmd_pr_comment, "scan": cmd_scan,
+    "run": cmd_run, "record": cmd_record, "check": cmd_check, "init": cmd_init, "mcp": cmd_mcp, "pr-comment": cmd_pr_comment, "scan": cmd_scan,
     "fix": cmd_fix, "verify": cmd_verify, "cost": cmd_cost, "agent": cmd_agent, "bench": cmd_bench,
     "list": cmd_list, "serve": cmd_serve,
 }

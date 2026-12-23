@@ -25,7 +25,7 @@
 <a class="skip" href="#tests">Skip to the crash tests</a>
 <header class="wrap top">
 <a class="logo" href="./"><svg class="mark " viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg>ChaosLLM</a>
-<nav aria-label="Main"><a href="#tests">24 crash tests</a><a href="#fix">Fix it</a><a href="#proof">Real bugs</a><a class="solid" href="https://github.com/elijaharasavilli/chaosllm">GitHub</a></nav>
+<nav aria-label="Main"><a href="#tests">36 crash tests</a><a href="#fix">Fix it</a><a href="#proof">Real bugs</a><a class="solid" href="https://github.com/elijaharasavilli/chaosllm">GitHub</a></nav>
 </header>
 
 <main>
@@ -56,8 +56,9 @@
 
 <section id="tests" class="tests">
 <div class="wrap">
-<h2>24 ways <br>to crash it.</h2>
-<p class="lead">Real results from two small agents, written the way most tutorials teach. 16 failures of the AI API, then 8 failures of MCP tools. One at a time, with a fake AI, so it costs nothing.</p>
+<h2>36 ways <br>to crash it.</h2>
+<p class="lead">Real results from three small agents, written the way most tutorials teach. One failure at a time, with a fake AI or a recording of your own run, so it costs nothing.</p>
+<h3>The AI API <small>16</small></h3>
 <ul class="shots">
 <li><button type="button" class="shot" data-code="429" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Rate-limit burst</span><small>crashed, 2.7 s</small></button></li>
 <li><button type="button" class="shot" data-code="503" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>Flaky server</span><small>recovered, 1.6 s</small></button></li>
@@ -75,6 +76,9 @@
 <li><button type="button" class="shot" data-code="$0" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Quota exhausted</span><small>crashed, 2.1 s</small></button></li>
 <li><button type="button" class="shot" data-code="503" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Full outage</span><small>crashed, 2.2 s</small></button></li>
 <li><button type="button" class="shot" data-code="mix" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>Chaos monkey</span><small>recovered, 1.6 s</small></button></li>
+</ul>
+<h3>MCP tools <small>8</small></h3>
+<ul class="shots">
 <li><button type="button" class="shot" data-code="+4 s" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>MCP: slow tool</span><small>recovered, 6.3 s</small></button></li>
 <li><button type="button" class="shot" data-code="err" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: tool returns an error</span><small>crashed, 2.2 s</small></button></li>
 <li><button type="button" class="shot" data-code="-32603" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: protocol error</span><small>crashed, 2.2 s</small></button></li>
@@ -83,6 +87,24 @@
 <li><button type="button" class="shot" data-code="{ cut" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: garbled tool result</span><small>crashed, 2.5 s</small></button></li>
 <li><button type="button" class="shot" data-code="_v2" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: tools renamed mid-run</span><small>crashed, 2.1 s</small></button></li>
 <li><button type="button" class="shot" data-code="exit" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>MCP: server crashes</span><small>crashed, 2.1 s</small></button></li>
+</ul>
+<h3>Web tools <small>8</small></h3>
+<ul class="shots">
+<li><button type="button" class="shot" data-code="+4 s" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>Web tool: slow</span><small>recovered, 8.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="503" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Web tool: server error</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="429" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Web tool: rate limit</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="…" data-verdict="hung"><canvas aria-hidden="true"></canvas><span>Web tool: hung</span><small>hung, killed at 15 s</small></button></li>
+<li><button type="button" class="shot" data-code="cut" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Web tool: dropped connection</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="&lt;h1&gt;" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Web tool: web page instead of data</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="1 MB" data-verdict="wrong output"><canvas aria-hidden="true"></canvas><span>Web tool: huge result</span><small>sent all of it to the AI</small></button></li>
+<li><button type="button" class="shot" data-code="503" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Web tool: down for good</span><small>crashed, 0.7 s</small></button></li>
+</ul>
+<h3>Document search <small>4</small></h3>
+<ul class="shots">
+<li><button type="button" class="shot" data-code="[ ]" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Search: no results</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="null" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Search: document without text</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="404" data-verdict="crashed"><canvas aria-hidden="true"></canvas><span>Search: index missing</span><small>crashed, 0.7 s</small></button></li>
+<li><button type="button" class="shot" data-code="503" data-verdict="recovered"><canvas aria-hidden="true"></canvas><span>Embeddings: overloaded</span><small>recovered, 2.1 s</small></button></li>
 </ul>
 </div>
 </section>

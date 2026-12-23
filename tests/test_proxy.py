@@ -24,7 +24,7 @@ def test_healthy_mock_answer_and_models_and_health():
         assert httpx.get(f"{p.url}/models").json()["data"][0]["id"] == "mock-model"
         assert httpx.get(f"http://127.0.0.1:{p.port}/health").json()["ok"] is True
         assert post(p, body=[1, 2]).status_code == 400  # body must be an object
-        assert httpx.post(f"{p.url}/embeddings", json={}).status_code == 404
+        assert httpx.post(f"{p.url}/audio/speech", json={}).status_code == 404
         assert p.stats().requests == 1  # bad bodies and other paths are not counted
 
 
