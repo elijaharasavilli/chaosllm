@@ -21,9 +21,9 @@ and when its tools and document search fail, *before* your users find out. Then 
 
 </div>
 
-### 🎬 Demo (65s, with voiceover)
+### 🎬 Demo (71s, with voiceover)
 
-https://github.com/user-attachments/assets/95a1310f-4bed-40d5-a4a6-30f183014f9a
+https://github.com/user-attachments/assets/5721310c-e6a3-4df9-90f1-e7bb9f70e986
 
 ## Why
 
