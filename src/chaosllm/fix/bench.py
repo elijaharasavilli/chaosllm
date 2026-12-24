@@ -5,6 +5,9 @@ verifies, 3) does that patch pass the HIDDEN check, which the fixer never sees (
 with different models to compare them on the same bugs:
 
     chaosllm bench --provider gemini -o bench.md
+
+A case where the model never answered (network down, busy, daily quota gone) is SKIPPED, not failed: it is
+retried once after a pause, left out of the score, and `--resume bench.json` runs only those cases later.
 """
 
 from __future__ import annotations
@@ -20,8 +23,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .finders import scan_path
+from .llm import ModelUnreachable, QuotaUsedUp
 from .patcher import Complete, fix_finding
 from .verify import run_tests
+
+# 2: selective_retry shows where the SDK's error classes live (v1 hid them, so every model guessed wrong).
+BENCH_VERSION = 2
+TEST_TIMEOUT = 120.0  # a planted endless retry must not hang a test for 30 minutes
 
 FAKESDK = '''"""Stand-in for an AI SDK: records how clients are created."""
 
@@ -50,6 +58,18 @@ class RateLimitError(Exception):
 
 
 class BadRequestError(Exception):
+    pass
+
+
+class APITimeoutError(Exception):
+    pass
+
+
+class APIConnectionError(Exception):
+    pass
+
+
+class InternalServerError(Exception):
     pass
 '''
 
@@ -156,6 +176,7 @@ CASES: list[Case] = [
        "        raise ConnectionError('503')\n\n    with pytest.raises(Exception):\n        agent.call_model(down)\n"
        "    assert 1 < len(agent.CALLS) <= 20\n", needs=("tenacity",)),
     _c("selective_retry", "selective_retry",
+       "import fakesdk  # the AI SDK this project uses: its error classes live here\n"
        "from tenacity import retry, retry_if_exception_type, stop_after_attempt\n\n\n"
        "@retry(stop=stop_after_attempt(4), retry=retry_if_exception_type(Exception), reraise=True)\n"
        "def call_model(fn):\n    return fn()\n",
@@ -199,6 +220,7 @@ class CaseResult:
     rejected: int = 0  # attempts the verification threw away
     seconds: float = 0.0
     note: str = ""
+    skipped: str = ""  # "" = the model had its turn; else why not: unreachable, quota, needs <module>
 
 
 @dataclass
@@ -210,7 +232,9 @@ class BenchReport:
 
     def summary(self) -> dict:
         n = len(self.results)
-        return {"model": self.model, "cases": n,
+        ran = [r for r in self.results if not r.skipped]
+        return {"model": self.model, "bench_version": BENCH_VERSION, "cases": n, "answered": len(ran),
+                "skipped": n - len(ran),
                 "detected": sum(r.detected for r in self.results),
                 "verified": sum(r.verified for r in self.results),
                 "correct": sum(r.correct for r in self.results),
@@ -241,23 +265,42 @@ def _importable(mod: str) -> bool:
     return importlib.util.find_spec(mod) is not None
 
 
-def run_case(case: Case, complete: Complete, max_attempts: int = 3) -> CaseResult:
+def run_case(case: Case, complete: Complete, max_attempts: int = 3,
+             test_timeout: float = TEST_TIMEOUT) -> CaseResult:
     work = Path(tempfile.mkdtemp(prefix=f"chaosllm-bench-{case.name}-"))
     started = time.monotonic()
     py = f'"{sys.executable}" -m pytest -q -p no:cacheprovider'
+    model_error: list[Exception] = []
+
+    def ask(messages):  # remember WHY the model failed: a skip is not a wrong fix
+        try:
+            return complete(messages)
+        except Exception as e:
+            model_error.append(e)
+            raise
+
+    res = CaseResult(case.name, case.rule, detected=False)
     try:
         proj = make_project(case, work / "proj")
         found = [f for f in scan_path(proj) if f.rule == case.rule]
-        res = CaseResult(case.name, case.rule, detected=bool(found))
+        res.detected = bool(found)
         if not found:
             res.note = "scan did not find the bug"
             return res
-        fix = fix_finding(proj, found[0], complete, test_command=py, max_attempts=max_attempts)
+        fix = fix_finding(proj, found[0], ask, test_command=py, max_attempts=max_attempts,
+                          test_timeout=test_timeout)
         res.attempts = len(fix.attempts)
         res.rejected = sum(1 for a in fix.attempts if not a.ok)
         res.verified = fix.ok
         if not fix.ok:
-            res.note = fix.reason.splitlines()[0][:160]
+            err = model_error[-1] if model_error else None
+            if isinstance(err, QuotaUsedUp):
+                res.skipped, res.note = "quota", "skipped: the model's quota is used up"
+            elif isinstance(err, ModelUnreachable):
+                res.skipped, res.note = "unreachable", "skipped: " + str(err)[:150]
+            else:
+                res.note = fix.reason.splitlines()[0][:160] if fix.reason else (
+                    fix.attempts[-1].reason.splitlines()[0][:160] if fix.attempts else "no fix")
             return res
         check = work / "check"
         shutil.copytree(proj, check, ignore=shutil.ignore_patterns(".git"))
@@ -270,51 +313,98 @@ def run_case(case: Case, complete: Complete, max_attempts: int = 3) -> CaseResul
         (check / "tests" / "test_hidden.py").write_text(case.hidden, encoding="utf-8")
         hidden = run_tests(f"{py} tests/test_hidden.py", cwd=str(check), timeout=300)
         res.correct = hidden.passed
-        res.note = "" if hidden.passed else "hidden check failed: " + hidden.tail.strip().splitlines()[-1][:160]
+        if not hidden.passed:
+            tail = hidden.tail.strip().splitlines()
+            res.note = "hidden check failed: " + (tail[-1][:160] if tail else "no output")
         return res
     finally:
-        res_seconds = time.monotonic() - started
-        if "res" in locals():
-            res.seconds = round(res_seconds, 1)
+        res.seconds = round(time.monotonic() - started, 1)
         shutil.rmtree(work, ignore_errors=True)
 
 
 def run_bench(complete: Complete, model: str = "?", names: list[str] | None = None, max_attempts: int = 3,
-              usage: dict | None = None, on_case: Callable[[CaseResult], None] | None = None) -> BenchReport:
+              usage: dict | None = None, on_case: Callable[[CaseResult], None] | None = None,
+              done: list[CaseResult] | None = None, retry_rounds: int = 1, retry_wait: float = 60.0,
+              on_retry: Callable[[int, float], None] | None = None, sleep: Callable[[float], None] = time.sleep,
+              runner: Callable[..., CaseResult] = run_case) -> BenchReport:
+    """Run the cases. `done` = results of an earlier run (--resume): cases the model answered are kept.
+
+    A case where the model never answered is retried `retry_rounds` times after `retry_wait` seconds.
+    When the quota is used up, the remaining cases are skipped at once (every call would fail)."""
     picked = [c for c in CASES if not names or c.name in names]
-    results = []
-    for c in picked:
+    kept = {r.name: r for r in (done or []) if not r.skipped}
+    results: dict[str, CaseResult] = {}
+    quota_gone = False
+
+    def one(c: Case) -> CaseResult:
+        nonlocal quota_gone
         missing = [m for m in c.needs if not _importable(m)]
         if missing:
-            r = CaseResult(c.name, c.rule, detected=False, note=f"skipped: pip install {' '.join(missing)}")
+            r = CaseResult(c.name, c.rule, detected=False, skipped="needs " + " ".join(missing),
+                           note=f"skipped: pip install {' '.join(missing)}")
+        elif quota_gone:
+            r = CaseResult(c.name, c.rule, detected=False, skipped="quota",
+                           note="skipped: the model's quota is used up")
         else:
-            r = run_case(c, complete, max_attempts)
-        results.append(r)
+            r = runner(c, complete, max_attempts)
+            quota_gone = quota_gone or r.skipped == "quota"
         if on_case:
             on_case(r)
+        return r
+
+    for c in picked:
+        results[c.name] = kept[c.name] if c.name in kept else one(c)
+    for _ in range(retry_rounds):
+        again = [c for c in picked if results[c.name].skipped == "unreachable"]
+        if not again or quota_gone:
+            break
+        if on_retry:
+            on_retry(len(again), retry_wait)
+        sleep(retry_wait)
+        for c in again:
+            results[c.name] = one(c)
     u = usage or {}
-    return BenchReport(model, results, int(u.get("prompt_tokens", 0)), int(u.get("completion_tokens", 0)))
+    return BenchReport(model, [results[c.name] for c in picked],
+                       int(u.get("prompt_tokens", 0)), int(u.get("completion_tokens", 0)))
 
 
 def to_markdown(rep: BenchReport) -> str:
     s = rep.summary()
+    if s["skipped"]:
+        why = sorted({r.skipped.split()[0] for r in rep.results if r.skipped})
+        head = (f"**{s['correct']}/{s['answered']} correct** of the cases the model answered "
+                f"({s['skipped']} skipped: {', '.join(why)}; not counted)")
+    else:
+        head = f"**{s['correct']}/{s['cases']} correct** (pass the hidden check)"
     lines = [
-        f"## ResilienceBench: {rep.model}",
+        f"## ResilienceBench v{BENCH_VERSION}: {rep.model}",
         "",
-        f"**{s['correct']}/{s['cases']} correct** (pass the hidden check) · {s['verified']} verified by the fixer's "
-        f"own loop · {s['wrong_but_verified']} verified but wrong · {s['detected']}/{s['cases']} found by scan · "
-        f"{s['rejected_attempts']} bad attempts thrown away · {s['seconds']} s · "
-        f"{s['tokens_in']:,} tokens in / {s['tokens_out']:,} out",
+        f"{head} · {s['verified']} verified by the fixer's own loop · {s['wrong_but_verified']} verified but "
+        f"wrong · {s['detected']}/{s['cases']} found by scan · {s['rejected_attempts']} bad attempts thrown "
+        f"away · {s['seconds']} s · {s['tokens_in']:,} tokens in / {s['tokens_out']:,} out",
         "",
         "| Case | Rule | Found | Verified | Correct | Attempts | Note |",
         "|---|---|:-:|:-:|:-:|--:|---|",
     ]
     yes = {True: "✅", False: "❌"}
     for r in rep.results:
-        lines.append(f"| {r.name} | {r.rule} | {yes[r.detected]} | {yes[r.verified]} | {yes[r.correct]} | "
-                     f"{r.attempts} | {r.note} |")
+        if r.skipped:
+            lines.append(f"| {r.name} | {r.rule} | {yes[r.detected] if r.detected else '·'} | ⏭ | ⏭ | "
+                         f"{r.attempts} | {r.note} |")
+        else:
+            lines.append(f"| {r.name} | {r.rule} | {yes[r.detected]} | {yes[r.verified]} | {yes[r.correct]} | "
+                         f"{r.attempts} | {r.note} |")
     return "\n".join(lines) + "\n"
 
 
 def to_json(rep: BenchReport) -> str:
     return json.dumps({"summary": rep.summary(), "results": [asdict(r) for r in rep.results]}, indent=2)
+
+
+def from_json(text: str) -> tuple[str, int, list[CaseResult]]:
+    """(model, bench version, results) of a saved run, for --resume."""
+    data = json.loads(text)
+    s = data.get("summary") or {}
+    known = set(CaseResult.__dataclass_fields__)
+    results = [CaseResult(**{k: v for k, v in r.items() if k in known}) for r in data.get("results") or []]
+    return str(s.get("model", "?")), int(s.get("bench_version", 1)), results

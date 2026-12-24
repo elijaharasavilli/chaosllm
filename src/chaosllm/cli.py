@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 import time
+from pathlib import Path
 
 from . import __version__
 from . import badge as B
@@ -477,23 +478,71 @@ def cmd_bench(a: argparse.Namespace) -> int:
         print(f"error: unknown case(s): {', '.join(sorted(unknown))} (see chaosllm bench --list)", file=sys.stderr)
         return 2
     label = f"{cfg.name}: {cfg.models[0] if cfg.models else '?'}"
-    print(f"ResilienceBench with {label}  ·  {len(names or Bm.CASES)} case(s)\n")
+    done = []
+    if a.resume:
+        try:
+            with open(a.resume, encoding="utf-8") as fh:
+                old_model, version, done = Bm.from_json(fh.read())
+        except (OSError, ValueError) as e:
+            print(f"error: can't read {a.resume}: {e}", file=sys.stderr)
+            return 2
+        if old_model != label:
+            print(f"error: {a.resume} is a run of {old_model}, not {label}. Results of two models can't be "
+                  "mixed: use the same --provider/--model.", file=sys.stderr)
+            return 2
+        if version != Bm.BENCH_VERSION:
+            print(f"note: {a.resume} used bench v{version}; its answered cases are kept, but the cases changed in "
+                  f"v{Bm.BENCH_VERSION}, so a fresh run is the fairest.")
+    keep = {r.name for r in done if not r.skipped}
+    todo = [c.name for c in Bm.CASES if (not names or c.name in names) and c.name not in keep]
+    print(f"ResilienceBench v{Bm.BENCH_VERSION} with {label}  ·  {len(todo)} case(s) to run"
+          + (f", {len(keep)} kept from {a.resume}" if a.resume else "") + "\n")
     color = R._color_ok()
 
     def show(r):
-        mark = R._c("✔ correct", "32", color) if r.correct else (
-            R._c("verified, hidden check failed", "33", color) if r.verified else R._c("✘ not fixed", "31", color))
+        if r.skipped:
+            mark = R._c("⏭ skipped", "36", color)
+        else:
+            mark = R._c("✔ correct", "32", color) if r.correct else (
+                R._c("verified, hidden check failed", "33", color) if r.verified else R._c("✘ not fixed", "31", color))
         print(f"{r.name:<28} {mark}  ({r.attempts} attempt(s), {r.seconds:g} s) {r.note}")
 
-    rep = Bm.run_bench(lambda m: chat(cfg, m), label, names, a.max_attempts, cfg.usage, show)
+    def retry(n, wait):
+        print(f"\nthe model didn't answer {n} case(s): trying them again in {wait:g} s\n")
+
+    rep = Bm.run_bench(lambda m: chat(cfg, m), label, names, a.max_attempts, cfg.usage, show, done=done,
+                       retry_rounds=a.retry_rounds, retry_wait=a.retry_wait, on_retry=retry)
     rep.tokens_in, rep.tokens_out = cfg.usage["prompt_tokens"], cfg.usage["completion_tokens"]
     md = Bm.to_markdown(rep)
     print("\n" + md)
-    for path in a.output or []:
+    outputs = list(a.output or [])
+    if outputs and not any(p.endswith(".json") for p in outputs):
+        outputs.append(str(Path(outputs[0]).with_suffix(".json")))  # so --resume works later
+    for path in outputs:
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(Bm.to_json(rep) if path.endswith(".json") else md)
         print(f"written: {path}")
+    left = [r for r in rep.results if r.skipped and not r.skipped.startswith("needs")]
+    if left:
+        saved = next((p for p in outputs if p.endswith(".json")), None)
+        why = "the quota is used up, try again after it resets" if any(r.skipped == "quota" for r in left) else \
+            "the model didn't answer, try again later"
+        print(f"\n{len(left)} case(s) skipped ({why}). To finish them and keep everything else:")
+        if saved:
+            print(f"  chaosllm bench {_bench_model_args(a)}--resume {saved} -o {outputs[0]}")
+        else:
+            print("  run again with -o bench.md, then use --resume bench.json")
     return 0
+
+
+def _bench_model_args(a: argparse.Namespace) -> str:
+    """The same model flags again, for the --resume hint."""
+    out = ""
+    for flag, val in (("--provider", a.provider), ("--model", a.model), ("--base-url", a.base_url),
+                      ("--api-key-env", a.api_key_env)):
+        if val:
+            out += f"{flag} {val} "
+    return out
 
 
 def cmd_agent(a: argparse.Namespace) -> int:

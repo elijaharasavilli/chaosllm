@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -27,6 +28,14 @@ PRESETS: dict[str, dict] = {
 
 class FixModelError(Exception):
     pass
+
+
+class QuotaUsedUp(FixModelError):
+    """No credits, or the daily free quota is gone: nothing works again until it resets. Stop, don't retry."""
+
+
+class ModelUnreachable(FixModelError):
+    """The model didn't answer (network, timeouts, busy). Worth trying again later."""
 
 
 @dataclass
@@ -89,14 +98,33 @@ def _answer_text(resp: httpx.Response) -> tuple[str, dict]:
     return (choices[0].get("message") or {}).get("content") or "", data.get("usage") or {}
 
 
+# Gemini's free tier says "check your plan and billing details" for EVERY 429, also for the per minute limit.
+# Only a per day limit (quotaId ...PerDay...) is really used up until tomorrow.
+_DAILY = re.compile(r"per ?day|perday|daily", re.I)
+_RETRY_DELAY = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
+
+
+def _quota_used_up(status: int, body: str) -> bool:
+    if "insufficient_quota" in body:  # OpenAI: no credits
+        return True
+    if status == 429:
+        return bool(_DAILY.search(body))  # Gemini free tier: daily limit reached
+    return "billing" in body.lower() or "credit" in body.lower()  # 402/403 style billing errors
+
+
+def _gemini_retry_delay(body: str) -> float | None:
+    m = _RETRY_DELAY.search(body)
+    return float(m.group(1)) if m else None
+
+
 def _refuse_fatal(resp: httpx.Response, body: str) -> None:
     """Errors that no retry or other model can fix: stop with a clear message."""
+    if _quota_used_up(resp.status_code, body):
+        raise QuotaUsedUp(f"the account has no credits/quota left: {body[:300]}")
     if resp.status_code in (401, 403):
-        raise FixModelError(f"the API key was refused ({resp.status_code}): {body}")
-    if "insufficient_quota" in body or "billing" in body.lower():
-        raise FixModelError(f"the account has no credits/quota left: {body}")
+        raise FixModelError(f"the API key was refused ({resp.status_code}): {body[:300]}")
     if resp.status_code == 400:
-        raise FixModelError(f"the request was refused (400): {body}")
+        raise FixModelError(f"the request was refused (400): {body[:300]}")
 
 
 def _try_model(client: httpx.Client, url: str, headers: dict, model: str, messages: list[dict]) -> _Try:
@@ -110,11 +138,14 @@ def _try_model(client: httpx.Client, url: str, headers: dict, model: str, messag
         except ValueError as e:
             return _Try(problem=f"{model}: bad answer ({e})")
         return _Try(text=text, usage=usage) if text.strip() else _Try(problem=f"{model}: empty answer")
-    body = resp.text[:500]
+    body = resp.text[:2000]  # Gemini puts quotaId and retryDelay late in the body
     _refuse_fatal(resp, body)
     if resp.status_code == 404:
         return _Try(problem=f"{model}: not found (retired or no access)", next_model=True)
-    return _Try(problem=f"{model}: HTTP {resp.status_code}", wait=_retry_after(resp))
+    wait = _retry_after(resp)
+    if wait is None and resp.status_code == 429:
+        wait = _gemini_retry_delay(body)
+    return _Try(problem=f"{model}: HTTP {resp.status_code}", wait=wait)
 
 
 def chat(cfg: ModelConfig, messages: list[dict], sleep: Callable[[float], None] = time.sleep,
@@ -139,4 +170,4 @@ def chat(cfg: ModelConfig, messages: list[dict], sleep: Callable[[float], None] 
                     break
                 backoff = 2 ** attempt + random.random()  # noqa: S311 - jitter for retries, not security
                 sleep(min(60.0, got.wait) if got.wait is not None else min(30.0, backoff))
-    raise FixModelError(f"the fixer model didn't answer ({last})")
+    raise ModelUnreachable(f"the fixer model didn't answer ({last})")

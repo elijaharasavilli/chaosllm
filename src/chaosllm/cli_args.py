@@ -183,7 +183,13 @@ def _add_bench(sub) -> None:
     be.add_argument("--base-url")
     be.add_argument("--api-key-env")
     be.add_argument("--max-attempts", type=int, default=3)
-    be.add_argument("-o", "--output", action="append", help="write results (.md or .json); repeatable")
+    be.add_argument("-o", "--output", action="append",
+                    help="write results (.md or .json); repeatable. A .md also gets a .json next to it for --resume")
+    be.add_argument("--resume", metavar="JSON",
+                    help="keep the answered cases of an earlier run (its .json) and run only the skipped ones")
+    be.add_argument("--retry-rounds", type=int, default=1,
+                    help="how often to try again the cases where the model didn't answer (default 1)")
+    be.add_argument("--retry-wait", type=float, default=60.0, help="seconds to wait before trying again (default 60)")
 
 
 def _add_list(sub) -> None:

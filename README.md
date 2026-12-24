@@ -100,7 +100,7 @@ No API key and no internet are needed: by default the proxy answers with a built
 tools and replies, so runs are **free, fast and repeatable**.
 
 ```text
-ChaosLLM 0.4.0  ·  16 scenarios (+ the ones for the tools your app uses)  ·  mode mock  ·  timeout 60s each
+ChaosLLM 0.4.1  ·  16 scenarios (+ the ones for the tools your app uses)  ·  mode mock  ·  timeout 60s each
 Target: python examples/tutorial_agent.py
 
 ✔ baseline: app works through the proxy
@@ -211,6 +211,14 @@ chaosllm bench --provider gemini -o bench.md
 15 small projects, each with one planted bug from the table above and a **hidden check** the fixer never sees.
 For each case it reports whether `scan` found the bug, whether the fixer's own checks passed, and whether the patch
 is really correct. Run it with different models to compare them on the same bugs.
+
+Free models are often busy. A case where the model never answered (network, overload, a used up daily quota) is
+**skipped, not failed**: it is tried again after a minute and left out of the score. A `.json` is saved next to the
+`.md`, and `--resume` later runs only the skipped cases and keeps the rest:
+
+```bash
+chaosllm bench --provider gemini --resume bench.json -o bench.md
+```
 
 ## Scenarios
 
@@ -669,7 +677,7 @@ The code, line numbers and test names on the page are checked against this repos
 
 ```bash
 pip install -e ".[dev]"
-pytest          # 230 tests
+pytest          # 243 tests
 ruff check .
 ```
 

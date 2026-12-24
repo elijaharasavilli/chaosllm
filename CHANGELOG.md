@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.1 (Dec 2026): a fair ResilienceBench on free models
+
+Found by running the bench on free Gemini and Groq keys: 15 of 30 results were not about the model at all.
+
+- **Skipped, not failed.** A case where the fixer model never answered (connection error, overload, daily quota gone)
+  is marked skipped, tried again after 60 s (`--retry-rounds`, `--retry-wait`) and left out of the score. The score
+  line says "X/Y correct of the cases the model answered".
+- **`--resume bench.json`** runs only the skipped cases of an earlier run and keeps the rest. A `.json` is now saved
+  next to every `.md`. Results of two different models are never mixed.
+- **Gemini's per minute limit is no longer "no credits".** Gemini's free tier writes "check your plan and billing
+  details" in every 429. Only a per day limit stops the run now; a per minute limit waits Gemini's own `retryDelay`
+  and tries again. When the quota really is gone, the remaining cases are skipped at once instead of burning calls.
+- **The `selective_retry` case was unfair** (bench v2). It never showed where the SDK's error classes live, so a model
+  following the recipe imported them from the real `openai` package and its fix could not work. The project now
+  imports its SDK like a real app. Compare only results of the same bench version.
+- A planted endless retry no longer hangs a case for 30 minutes: bench tests time out after 120 s.
+
 ## 0.4.0 (Dec 2026): your own tools, your own conversations, your own rules
 
 ### Web tools and document search
