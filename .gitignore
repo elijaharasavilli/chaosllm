@@ -10,3 +10,7 @@ build/
 chaos-report.*
 .env
 /*.html
+
+# my own bench runs
+bench*.md
+bench*.json
