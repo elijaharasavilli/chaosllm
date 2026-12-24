@@ -4,7 +4,7 @@ Put it in front of your server by changing the command your agent starts:
 
     python my_server.py           ->   chaosllm mcp -- python my_server.py
 
-With no scenario set it passes every message through unchanged, so it is safe to leave in place.
+Servers behind a web address are handled by mcp_http.py with the same rules. With no scenario set it passes every message through unchanged, so it is safe to leave in place.
 `chaosllm run` picks the scenario and reads what happened from a log file (one JSON line per tool call).
 It tells the proxy both through CHAOSLLM_MCP_* variables and through a session file in ~/.chaosllm,
 because many MCP clients (the official Python SDK among them) start servers with almost no environment.
@@ -116,6 +116,9 @@ class McpChaos:
             except (OSError, ValueError, AssertionError):
                 self.done.set()
 
+    def to_server_later(self, msg: dict[str, Any]) -> None:
+        threading.Timer(self.slow, self.to_server, args=(msg,)).start()
+
     # ------------------------------------------------------------------ client -> server
     def on_client(self, raw: bytes) -> None:
         try:
@@ -162,7 +165,7 @@ class McpChaos:
             call["fault"] = s
             with self._state_lock:
                 self.pending[mid] = call
-            threading.Timer(self.slow, self.to_server, args=(msg,)).start()
+            self.to_server_later(msg)
             return
         with self._state_lock:
             self.pending[mid] = call

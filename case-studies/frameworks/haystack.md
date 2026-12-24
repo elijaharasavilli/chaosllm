@@ -2,29 +2,29 @@
 
 - **Target:** `python case-studies/drivers/frameworks/haystack_app.py`
 - **Mode:** mock
-- **Run at:** 2026-12-22 23:06:20
+- **Run at:** 2026-12-24 18:40:36
 - **API:** OpenAI chat completions
 - **Calls:** 51 total, 28 wasted (no usable answer), 21 more than a healthy run needs
 - **Score:** 96.7/100 (grade **A**), 14/15 passed
 
 | Scenario | Expected | Result | Requests | Time |
 |---|---|---|---|---|
-| Rate-limit burst (429) | recover | ✅ recovered | 5 | 4.06s |
-| Flaky server (503) | recover | ✅ recovered | 4 | 2.06s |
-| One-off 500 | recover | ✅ recovered | 3 | 1.47s |
-| Slow model | recover | ✅ recovered | 2 | 9.2s |
-| Hung request | recover | ✅ recovered | 3 | 31.66s |
-| Dropped connection | recover | ✅ recovered | 3 | 1.89s |
+| Rate-limit burst (429) | recover | ✅ recovered | 5 | 4.1s |
+| Flaky server (503) | recover | ✅ recovered | 4 | 1.97s |
+| One-off 500 | recover | ✅ recovered | 3 | 1.58s |
+| Slow model | recover | ✅ recovered | 2 | 9.11s |
+| Hung request | recover | ✅ recovered | 3 | 31.59s |
+| Dropped connection | recover | ✅ recovered | 3 | 1.49s |
 | Model retired (404) | recover | 🟡 failed gracefully | 1 | 1.04s |
 | Broken tool-call JSON | recover | ✅ recovered | 3 | 1.08s |
-| Hallucinated tool | recover | ✅ recovered | 2 | 1.05s |
-| Empty reply | recover | ✅ recovered | 3 | 1.08s |
-| Empty choices list | recover | ✅ recovered | 3 | 1.03s |
-| Stream cut mid-answer | recover | ➖ not triggered | 2 | 1.04s |
-| Context too long (400) | graceful | ✅ failed gracefully | 1 | 1.04s |
-| Quota exhausted | graceful | ✅ failed gracefully | 6 | 15.37s |
-| Full outage | graceful | ✅ failed gracefully | 6 | 13.69s |
-| Chaos monkey (mixed) | recover | ✅ recovered | 4 | 1.9s |
+| Hallucinated tool | recover | ✅ recovered | 2 | 1.02s |
+| Empty reply | recover | ✅ recovered | 3 | 1s |
+| Empty choices list | recover | ✅ recovered | 3 | 1.08s |
+| Stream cut mid-answer | recover | ➖ not triggered | 2 | 1.02s |
+| Context too long (400) | graceful | ✅ failed gracefully | 1 | 1.03s |
+| Quota exhausted | graceful | ✅ failed gracefully | 6 | 14.45s |
+| Full outage | graceful | ✅ failed gracefully | 6 | 13.49s |
+| Chaos monkey (mixed) | recover | ✅ recovered | 4 | 1.93s |
 
 ## How to fix
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 (Dec 2026): MCP servers on the web, a public results page
+
+- **MCP servers behind a web address.** `--mcp NAME=http://localhost:8000/mcp` (on `run`, `check`, `verify` and the Action)
+  puts ChaosLLM in front of a Streamable HTTP server. The same 8 MCP failures, the same score, and no change in your
+  agent: it reads the address from that variable. JSON and event stream answers both work. Tested with the official
+  MCP Python SDK. By hand: `chaosllm mcp --url http://localhost:8000/mcp`.
+- **[Results page](https://elijaharasavilli.github.io/chaosllm/leaderboard.html).** GitHub installs the newest version of
+  7 agent frameworks every Monday, crashes each 16 times and updates the page. No number is typed in by hand
+  (`case-studies/leaderboard.py`).
+- **Faster with a real API.** ChaosLLM made a new connection for every call it passed on. On a Windows laptop that cost
+  about 0.75 s each time, and it looked as if the AI were slow. Connections are now kept open and used again.
+- A cookie in one answer is never sent with the next request.
+- `examples/mcp_agent.py` also works with a server on the web, and starts again once when that server dies.
+
 ## 0.4.1 (Dec 2026): a fair ResilienceBench on free models
 
 Found by running the bench on free Gemini and Groq keys: 15 of 30 results were not about the model at all.

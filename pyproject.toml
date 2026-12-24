@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chaosllm"
-version = "0.4.1"
+version = "0.5.0"
 description = "Chaos testing for LLM apps and AI agents: inject rate limits, outages, hangs and broken tool calls, then get a resilience score."
 readme = "README.md"
 requires-python = ">=3.10"

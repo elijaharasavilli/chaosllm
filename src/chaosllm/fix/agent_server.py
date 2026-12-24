@@ -43,6 +43,8 @@ TOOLS: list[dict[str, Any]] = [
          "timeout": {"type": "number", "description": "seconds before a run counts as hung (default 30)"},
          "tools": {"type": "array", "items": {"type": "string"}, "description": "web tools to break too: "
                    "NAME=https://address, where NAME is the env var the app reads"},
+         "mcp": {"type": "array", "items": {"type": "string"}, "description": "MCP servers over HTTP to break, "
+                 "as NAME=http://localhost:8000/mcp"},
          "search": {"type": "array", "items": {"type": "string"},
                     "description": "document search or vector database, same form"},
          "replay": {"type": "string", "description": "a recording from 'chaosllm record' to answer from"},
@@ -88,7 +90,7 @@ def tool_chaos_run(args: dict[str, Any]) -> str:
     cwd = args.get("cwd")
     rep = run_command(args["command"], which if which in GROUPS else which.split(","),
                       timeout=float(args.get("timeout") or 30), cwd=cwd, tools=args.get("tools"),
-                      search=args.get("search"), replay=args.get("replay"))
+                      search=args.get("search"), mcp=args.get("mcp"), replay=args.get("replay"))
     path = _report_path(cwd, args.get("report"))
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     R.write(rep, path)

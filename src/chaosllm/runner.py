@@ -322,6 +322,7 @@ class RunConfig:
     shell: bool = False
     tools: list[str] | None = None  # web tools to break: "WEATHER_URL=https://api.example.com"
     search: list[str] | None = None  # document search services, same form
+    mcp: list[str] | None = None  # MCP servers over HTTP: "WEATHER_MCP_URL=http://localhost:8000/mcp"
     replay: str | None = None  # a recording from `chaosllm record`: answer from it instead of the fake LLM
 
 
@@ -333,9 +334,9 @@ def _run_once(cmd: str, scn: Scenario | None, cfg: RunConfig, opts: Options, wir
     mcp_scn = scn.name if scn and scn.layer == "mcp" else None
     try:
         write_session(mcp_scn, log, opts.slow_seconds, ttl=cfg.timeout + 30)
-        with wiring.connect(scn, opts) as (proxy, tools):
+        with wiring.connect(scn, opts) as (proxy, tools), wiring.mcp_servers(mcp_scn, log, opts.slow_seconds) as mcp:
             run_env = build_env(proxy.url, wiring.mode, cfg.env, scn.name if scn else "baseline", mcp_log=log,
-                                mcp_scenario=mcp_scn, slow_seconds=opts.slow_seconds, tools=tools.env())
+                                mcp_scenario=mcp_scn, slow_seconds=opts.slow_seconds, tools={**tools.env(), **mcp.env()})
             t = time.monotonic()
             outcome = run_process(cmd, run_env, cfg.timeout, cfg.cwd, cfg.shell)
             secs = time.monotonic() - t
@@ -403,7 +404,7 @@ def record_command(cmd: str, config: RunConfig) -> tuple[Recording, ScenarioResu
     """Run `cmd` once with no chaos and write down every answer: (recording, result, problem or "")."""
     if not config.shell:
         split_command(cmd)
-    wiring = Wiring.build(config.mode, config.upstream, config.tools, config.search, None)
+    wiring = Wiring.build(config.mode, config.upstream, config.tools, config.search, None, config.mcp)
     rec = wiring.recorder = Recording()
     rec.command = cmd
     result = _run_once(cmd, None, config, config.options or Options(), wiring)
@@ -426,7 +427,7 @@ def run_command(cmd: str, scenarios: str | list[str] | None = "all", config: Run
     if not cfg.shell:
         split_command(cmd)  # fail fast with a clear message, before any run
     opts = cfg.options or Options()
-    wiring = Wiring.build(cfg.mode, cfg.upstream, cfg.tools, cfg.search, cfg.replay)
+    wiring = Wiring.build(cfg.mode, cfg.upstream, cfg.tools, cfg.search, cfg.replay, cfg.mcp)
     report = Report(target=cmd, mode=wiring.mode, started_at=time.strftime("%Y-%m-%d %H:%M:%S"),
                     setup=wiring.to_setup(cfg.replay))
     if not cfg.skip_baseline:

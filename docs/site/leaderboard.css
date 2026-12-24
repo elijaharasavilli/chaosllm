@@ -1,0 +1,37 @@
+/* The results page of the crash tests. Colours and letters come from style.css. */
+.board-top { padding-block: 26px clamp(34px, 4vw, 60px); }
+.board-top h1 { font-size: min(11.4vw, 166px); line-height: 0.88; }
+.board-top p { max-width: 720px; margin-top: 26px; font-size: clamp(17px, 1.55vw, 22px); line-height: 1.45; }
+.key { display: flex; flex-wrap: wrap; gap: 10px 26px; margin-bottom: 26px; font-size: 16px; }
+.key li { display: flex; align-items: center; gap: 9px; }
+.m { display: block; width: 22px; height: 22px; flex: none; }
+.m.ok { border-radius: 50%; background: var(--green); }
+.m.clear { border-radius: 50%; border: 5px solid var(--green); }
+.m.blank { border-radius: 50%; border: 2px solid var(--ink); background: linear-gradient(90deg, var(--ink) 50%, #fff 50%); }
+.m.wait { background: repeating-linear-gradient(0deg, #a55a10 0 4px, transparent 4px 9px); }
+.m.crash { background: linear-gradient(45deg, transparent 41%, var(--red) 41% 59%, transparent 59%), linear-gradient(-45deg, transparent 41%, var(--red) 41% 59%, transparent 59%); }
+.m.none { height: 3px; margin-block: 9.5px; background: #9aa9b0; }
+#board { overflow-x: auto; }
+#board thead th:last-child { padding-right: 60px; }
+#board table { min-width: 1080px; font-size: 16px; border-bottom: 2px solid var(--ink); }
+#board thead th { height: 176px; padding: 0; vertical-align: bottom; color: var(--ink); }
+#board thead span { display: block; width: 36px; white-space: nowrap; transform: translateX(16px) rotate(-52deg); transform-origin: left bottom; font-size: 14.5px; line-height: 1.1; }
+#board tbody tr { border-top: 2px solid var(--ink); }
+#board tbody th { padding: 18px 20px 18px 0; min-width: 236px; }
+#board tbody th a { font: 700 31px/1 var(--head); text-decoration: none; } #board tbody th small { display: block; margin-top: 5px; font-size: 14.5px; color: var(--muted); }
+#board .score { padding-right: 22px; font: 700 54px/0.9 var(--head); color: var(--ink); text-align: left; } #board .score small { margin-left: 5px; font-size: 26px; color: var(--muted); }
+#board td { padding: 0; color: inherit; text-align: left !important; }
+#board td button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; }
+#board td button:hover, #board td button[aria-pressed="true"] { background: #d5dddb; }
+.picked { position: sticky; bottom: 0; margin: 0; padding: 18px 22px; min-height: 64px; background: var(--ink); color: #fff; font-size: 18px; }
+.picked b { font-weight: 600; }
+.notes-board { margin-top: clamp(60px, 8vw, 110px); }
+.notes-board ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 34px 44px; margin: 50px 0 60px; }
+.notes-board h3 { margin: 0 0 10px; font-size: 30px; } .notes-board li p { color: #c3d0d6; }
+.notes-board .cmd { background: #fff; color: var(--ink); } .notes-board .cmd code { font-size: clamp(13px, 1.6vw, 19px); } .notes-board .lead { margin-bottom: 0; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px 30px; padding-block: 34px; } .foot nav { display: flex; gap: 26px; }
+@media (max-width: 760px) {
+  #board table { min-width: 0; } #board thead { display: none; } #board tr { display: grid; grid-template-columns: 1fr auto; padding: 20px 0 16px; } #board tbody th { padding: 0; min-width: 0; } #board .score { padding: 0; }
+  #board .marks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; margin: 12px 0 0 -9px; } #board td { display: block; } .top nav a:not(.solid) { display: none; }
+}
+@media (min-width: 761px) { #board .marks { display: contents; } }

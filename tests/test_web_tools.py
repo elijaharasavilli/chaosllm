@@ -204,7 +204,7 @@ def test_verify_tests_the_same_way_again(example, tmp_path, capsys):
     before = tmp_path / "before.json"
     scen = ["-s", "rag_no_results,web_html_page"]
     assert main(["run", example("rag_tutorial_agent.py"), "--replay", RECORDING, *scen, "-t", "20", "-o", str(before)]) == 0
-    assert json.loads(before.read_text(encoding="utf-8"))["setup"] == {"tools": [], "search": [], "replay": RECORDING}
+    assert json.loads(before.read_text(encoding="utf-8"))["setup"] == {"tools": [], "search": [], "mcp": [], "replay": RECORDING}
     assert main(["verify", "--before", str(before), "--app", example("rag_agent.py")]) == 0
     assert "Score 0 → 100" in capsys.readouterr().out
 

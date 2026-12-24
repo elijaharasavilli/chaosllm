@@ -20,7 +20,7 @@ import httpx
 
 from . import embeddings as emb
 from . import formats as fmts
-from . import mock, sse
+from . import mock, net, sse
 from ._version import __version__
 from .dashboard import PAGE as DASHBOARD_PAGE
 from .faults import Ctx, Delay, Drop, ErrorReply, Fault, Hang, Mutate, TruncateStream
@@ -243,7 +243,7 @@ class ChaosProxy:
         if self.mode == "mock":
             data = mock.complete(body, self.mock_answer)
             return 200, data, json.dumps(data).encode()
-        resp = httpx.post(f"{self.upstream}/chat/completions", json=body, headers=headers,
+        resp = net.client().post(f"{self.upstream}/chat/completions", json=body, headers=headers,
                           timeout=self.upstream_timeout)
         try:
             data = resp.json()
@@ -268,7 +268,7 @@ class ChaosProxy:
         if self.mode == "passthrough":
             keep_path = kind != "openai" or "/openai/deployments/" in path
             url = f"{self.upstream}{path}" + (f"?{query}" if query else "") if keep_path else f"{self.upstream}/embeddings"
-            r = httpx.post(url, json=body, headers=headers, timeout=self.upstream_timeout)
+            r = net.client().post(url, json=body, headers=headers, timeout=self.upstream_timeout)
             if self.recorder is not None and r.status_code == 200:
                 self.recorder.add_embedding(texts, emb.vectors_in(kind, r.json()))
             return r.status_code, r.content
@@ -366,7 +366,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path.endswith("/models"):
             if self.proxy.mode == "passthrough":
                 try:
-                    r = httpx.get(f"{self.proxy.upstream}/models", headers=_forward_headers(self), timeout=30)
+                    r = net.client().get(f"{self.proxy.upstream}/models", headers=_forward_headers(self), timeout=30)
                     self._send_json(r.status_code, r.content)
                 except httpx.HTTPError as e:
                     self._send_json(502, {"error": {"message": f"upstream error: {e}", "type": "proxy_error"}})
@@ -527,7 +527,7 @@ class _Handler(BaseHTTPRequestHandler):
         url = fmt.upstream_url(proxy.upstream, req.path, req.query, stream and not mutate)
         if stream and not mutate:  # stream straight through from the real API, cutting it if asked
             return None, self._pipe_stream(req, url, headers, truncate)
-        resp = httpx.post(url, json=fmt.non_stream_body(req.body), headers=headers, timeout=proxy.upstream_timeout)
+        resp = net.client().post(url, json=fmt.non_stream_body(req.body), headers=headers, timeout=proxy.upstream_timeout)
         try:
             native = resp.json()
         except ValueError:
@@ -560,7 +560,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _pipe_stream(self, req: _Request, url: str, headers: dict[str, str], truncate: Any) -> str:
         seen: list[str] = []
-        with httpx.stream("POST", url, json=req.body, headers=headers, timeout=self.proxy.upstream_timeout) as r:
+        with net.client().stream("POST", url, json=req.body, headers=headers, timeout=self.proxy.upstream_timeout) as r:
             if r.status_code != 200:
                 self._send_json(r.status_code, r.read())
                 return str(r.status_code)

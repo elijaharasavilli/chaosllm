@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crash test results for AI agent frameworks | ChaosLLM</title>
+<meta name="description" content="The newest version of 7 agent frameworks, crashed 16 times each, every week. See which ones recover, which ones wait for ever and which ones hand you an empty answer.">
+<meta name="theme-color" content="#f3f5f4">
+<link rel="canonical" href="https://elijaharasavilli.github.io/chaosllm/leaderboard.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://elijaharasavilli.github.io/chaosllm/leaderboard.html">
+<meta property="og:title" content="Crash test results for AI agent frameworks">
+<meta property="og:description" content="7 frameworks, 16 failures each, tested again every week.">
+<meta property="og:image" content="https://elijaharasavilli.github.io/chaosllm/site/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="site/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="site/fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site/style.css">
+<link rel="stylesheet" href="site/leaderboard.css">
+<script type="module" src="site/leaderboard.js"></script>
+</head>
+<body>
+<header class="wrap top">
+<a class="logo" href="./"><svg class="mark" viewBox="-11 -11 22 22" aria-hidden="true"><circle r="10" fill="#fff" stroke="currentColor" stroke-width="1.2"/><path d="M0 0V-10A10 10 0 0 1 10 0ZM0 0V10A10 10 0 0 1 -10 0Z" fill="currentColor"/></svg>ChaosLLM</a>
+<nav aria-label="Main"><a href="./#tests">36 crash tests</a><a class="solid" href="https://github.com/elijaharasavilli/chaosllm">GitHub</a></nav>
+</header>
+<main>
+<section class="wrap board-top">
+<h1>Same wall. <em>Seven cars.</em></h1>
+<p>Every week the newest version of each agent framework gets the same small app and hits the same 16 failures, with its default settings. Tap a mark to see what happened.</p>
+</section>
+<section class="wrap" aria-label="Results">
+<ul class="key" aria-label="Marks"><li><i class="m ok"></i>recovered</li><li><i class="m clear"></i>stopped with a clear error</li><li><i class="m blank"></i>empty or wrong answer</li><li><i class="m wait"></i>still waiting after 60 s</li><li><i class="m crash"></i>crashed</li><li><i class="m none"></i>did not apply</li></ul>
+<div id="board"><p class="fine">Loading the results.</p></div>
+<p id="picked" class="picked" role="status">Tap a mark.</p>
+</section>
+<section class="tests notes-board"><div class="wrap">
+<h2>Read it fairly</h2>
+<ul>
+<li><h3>Default settings only</h3><p>Most of these frameworks have options for time limits, retries and a second model. Set them and they do better. The point is what happens to people who don't.</p></li>
+<li><h3>One tiny app, a pretend AI</h3><p>One question, one tool, and answers from ChaosLLM instead of a real model. This is not a ranking of the frameworks, only of how this app survives.</p></li>
+<li><h3>A clear error can be right</h3><p>When a key is wrong or a model is gone, stopping with a clear message is the best answer, and it gets full marks.</p></li>
+<li><h3>Nobody types these numbers</h3><p>A <a href="https://github.com/elijaharasavilli/chaosllm/blob/main/case-studies/leaderboard.py">script</a> installs each framework from PyPI, runs the tests and writes this page. If one can't be tested, its last real result stays and says so.</p></li>
+</ul>
+<div class="cmd"><code>chaosllm run "python your_agent.py"</code></div>
+<p class="lead">Your own app can take the same test. It is free and needs no API key.</p>
+</div></section>
+</main>
+<footer class="wrap foot"><span>Made by Elijah Arasavilli. MIT licence.</span><nav aria-label="Links"><a href="./">ChaosLLM</a><a href="https://github.com/elijaharasavilli/chaosllm/tree/main/case-studies/frameworks">Full reports</a></nav></footer>
+</body>
+</html>

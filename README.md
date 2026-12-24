@@ -48,7 +48,7 @@ breaking on free-tier 429s, retired models and dropped Gemini thought signatures
   model, cut-off tool JSON, a hallucinated tool, empty replies, empty `choices`, a cut stream, context overflow,
   quota exhausted, a full outage and a random mix
 - **8 MCP tool scenarios**: slow, failing, hung, huge, garbled, renamed tools and a crashing MCP server, scored
-  in the same run (`chaosllm mcp -- your-server`)
+  in the same run (`chaosllm mcp -- your-server`, and new in 0.5 servers on the web: `--mcp NAME=URL`)
 - **New in 0.4, 8 web tool scenarios and 4 for document search (RAG)**: a weather API that hangs, a vector database
   that finds nothing, a sign-in page instead of data ([how](#web-tools-and-document-search-rag))
 - **New in 0.4, record and replay**: save one real run, then crash-test your own conversations offline, with no key
@@ -100,7 +100,7 @@ No API key and no internet are needed: by default the proxy answers with a built
 tools and replies, so runs are **free, fast and repeatable**.
 
 ```text
-ChaosLLM 0.4.1  ·  16 scenarios (+ the ones for the tools your app uses)  ·  mode mock  ·  timeout 60s each
+ChaosLLM 0.5.0  ·  16 scenarios (+ the ones for the tools your app uses)  ·  mode mock  ·  timeout 60s each
 Target: python examples/tutorial_agent.py
 
 ✔ baseline: app works through the proxy
@@ -140,7 +140,8 @@ instead of falling back (the same failure that hit production when `gemini-2.5-f
 
 I also ran the same small app on **7 agent frameworks** with their default settings. When one AI request hung, six of
 the seven were still waiting after 60 seconds, and four turned an empty reply into a blank answer without any error.
-[See the table](case-studies/frameworks.md).
+[Read the study](case-studies/frameworks.md), or see the
+**[results page](https://elijaharasavilli.github.io/chaosllm/leaderboard.html)**, where GitHub tests the newest versions again every Monday.
 
 ## Fix what breaks
 
@@ -349,7 +350,7 @@ the pull request comment shows which one broke.
 ```
 
 It installs ChaosLLM, runs all scenarios, writes the report into the job summary, uploads the HTML report and
-badge as a download, and fails the job if the score is under `fail-under`. Other inputs: `config`, `replay`, `tools`, `search`, `scenarios`, `timeout`,
+badge as a download, and fails the job if the score is under `fail-under`. Other inputs: `config`, `replay`, `tools`, `search`, `mcp`, `scenarios`, `timeout`,
 `python-version`, `chaosllm-version`, `working-directory`, `shell`, `artifact-name` (set a different one per
 matrix job). Outputs: `score` and `grade`.
 
@@ -524,7 +525,20 @@ on one.
 Good to know: the official MCP Python SDK starts servers with only a few environment variables (HOME, PATH...).
 So during a run ChaosLLM also writes a small session file to `~/.chaosllm/` that the MCP proxy reads, and it works
 no matter how your agent starts the server. Run one `chaosllm run` at a time on a machine when you test MCP.
-Only stdio servers are supported for now.
+
+### MCP servers behind a web address
+
+For a server that speaks **Streamable HTTP**, your agent needs no change. Name the environment variable it reads the
+address from, and the real address:
+
+```bash
+chaosllm run "python my_agent.py" --expect "ANSWER: \w" --mcp WEATHER_MCP_URL=http://localhost:8000/mcp
+```
+
+The same 8 scenarios run. "The server crashes" means here: the first tool call gets no answer, and the old session is gone
+afterwards (404), like after a restart. In `chaosllm.yaml` write it under `mcp:`. To try one failure by hand:
+`chaosllm mcp --url http://localhost:8000/mcp --scenario mcp_hang --port 8099`.
+The old HTTP+SSE transport (two addresses) is not supported.
 
 ## Web tools and document search (RAG)
 
@@ -644,6 +658,8 @@ flowchart LR
   internal shape so every scenario works on every API, then the answer is turned back into the API's own format
 - `faults.py`: schedules (*when*) and actions (*what*)
 - `scenarios.py`: 36 named, documented scenarios with a fix tip each
+- `mcp_http.py`: the same MCP failures for servers behind a web address
+- `net.py`: the one connection pool for everything that is passed on
 - `tool_proxy.py` and `tool_faults.py`: the proxy in front of web tools and document search, and what it breaks
 - `recording.py`, `sse.py` and `embeddings.py`: record and replay, streams, and fake embeddings
 - `contract.py`: `chaosllm.yaml` and `chaosllm check`; `wiring.py` and `process.py`: one run's proxies and process
@@ -677,7 +693,7 @@ The code, line numbers and test names on the page are checked against this repos
 
 ```bash
 pip install -e ".[dev]"
-pytest          # 243 tests
+pytest          # 274 tests
 ruff check .
 ```
 

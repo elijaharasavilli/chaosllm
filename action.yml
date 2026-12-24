@@ -42,6 +42,10 @@ inputs:
     description: "Document search services to break, one NAME=https://address per line"
     required: false
     default: ""
+  mcp:
+    description: "MCP servers over HTTP to break, one NAME=http://address/mcp per line"
+    required: false
+    default: ""
   python-version:
     description: "Leave empty to use the Python already set up in your job (where your app's packages are). Set it only if your job has no Python yet."
     required: false
@@ -113,6 +117,7 @@ runs:
         CHAOS_REPLAY: ${{ inputs.replay }}
         CHAOS_TOOLS: ${{ inputs.tools }}
         CHAOS_SEARCH: ${{ inputs.search }}
+        CHAOS_MCP: ${{ inputs.mcp }}
       run: |
         # Inputs come in through env vars (never pasted into the script), so odd characters are safe.
         out=(-o chaos-report.html -o chaos-report.md -o chaos-report.json --badge chaos-badge.svg)
@@ -124,6 +129,7 @@ runs:
           if [ -n "$CHAOS_REPLAY" ]; then args+=(--replay "$CHAOS_REPLAY"); fi
           while IFS= read -r line; do if [ -n "$line" ]; then args+=(--tool "$line"); fi; done <<< "$CHAOS_TOOLS"
           while IFS= read -r line; do if [ -n "$line" ]; then args+=(--search "$line"); fi; done <<< "$CHAOS_SEARCH"
+          while IFS= read -r line; do if [ -n "$line" ]; then args+=(--mcp "$line"); fi; done <<< "$CHAOS_MCP"
           if [ "$CHAOS_SHELL" = "true" ]; then args+=(--shell); fi
         fi
         set +e

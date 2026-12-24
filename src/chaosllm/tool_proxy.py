@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import net
 from ._version import __version__
 from .faults import Ctx, Delay, Drop, ErrorReply, Fault, Hang
 from .recording import Player, Recording
@@ -34,7 +35,7 @@ class Tool:
     """One web tool: the env var your app reads, and the real address behind it."""
 
     name: str  # e.g. WEATHER_URL
-    kind: str = "tool"  # "tool" or "search"
+    kind: str = "tool"  # "tool", "search" or "mcp"
     origin: str = ""  # https://api.example.com ("" when only replayed)
     path: str = ""  # /v1: kept in the address your app gets
 
@@ -43,7 +44,7 @@ class Tool:
         """'WEATHER_URL=https://api.example.com/v1', or just 'WEATHER_URL' when that variable is already set."""
         name, sep, address = spec.partition("=")
         name = name.strip()
-        flag = "--search" if kind == "search" else "--tool"
+        flag = {"search": "--search", "mcp": "--mcp"}.get(kind, "--tool")
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ValueError(f"{flag} needs NAME=https://address, where NAME is the environment variable your app "
                              f"reads. Got {spec!r}")
@@ -152,7 +153,7 @@ class ToolChaos:
                 return Reply(502, "application/json", json.dumps({"error": message}).encode()), []
             return Reply(*found), []
         sent = [(k, v) for k, v in headers if k.lower() not in _HOP_BY_HOP]
-        r = httpx.request(method, tool.origin + path + (f"?{query}" if query else ""), content=body or None,
+        r = net.client().request(method, tool.origin + path + (f"?{query}" if query else ""), content=body or None,
                           headers=[*sent, ("Accept-Encoding", "identity")], timeout=self.timeout)
         ctype = r.headers.get("content-type", "application/octet-stream")
         if self.recorder is not None and r.status_code < 500:

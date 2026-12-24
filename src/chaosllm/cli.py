@@ -107,7 +107,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         rep = run_command(a.command, which, mode=a.mode, upstream=a.upstream,
                           timeout=a.timeout, env=a.env, expect_output=a.expect, options=_options(a),
                           cwd=a.cwd, skip_baseline=a.no_baseline, on_progress=_progress_printer(color), shell=a.shell,
-                          tools=a.tool, search=a.search, replay=a.replay)
+                          tools=a.tool, search=a.search, mcp=a.mcp, replay=a.replay)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -127,7 +127,7 @@ def cmd_record(a: argparse.Namespace) -> int:
         print(f"error: {a.output} already exists (use --force to record it again)", file=sys.stderr)
         return 2
     cfg = RunConfig(mode="passthrough" if a.upstream else "mock", upstream=a.upstream, timeout=a.timeout, env=a.env,
-                    expect_output=a.expect, cwd=a.cwd, shell=a.shell, tools=a.tool, search=a.search)
+                    expect_output=a.expect, cwd=a.cwd, shell=a.shell, tools=a.tool, search=a.search, mcp=a.mcp)
     print(f"Recording one run of: {a.command}  ({a.upstream or 'built-in fake LLM'})\n")
     try:
         rec, result, problem = record_command(a.command, cfg)
@@ -162,7 +162,7 @@ def cmd_check(a: argparse.Namespace) -> int:
             print(R._c(f"ChaosLLM {__version__} check", "1", color) + f"  ·  {a.file}\nTarget: {rules.app}\n")
             rep = run_command(rules.app, rules.scenarios, timeout=rules.timeout, env=rules.env,
                               expect_output=rules.expect, on_progress=_progress_printer(color), shell=rules.shell,
-                              tools=rules.tools, search=rules.search, replay=rules.replay)
+                              tools=rules.tools, search=rules.search, mcp=rules.mcp, replay=rules.replay)
             data = rep.to_dict()
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
@@ -224,7 +224,16 @@ def cmd_pr_comment(a: argparse.Namespace) -> int:
 
 
 def cmd_mcp(a: argparse.Namespace) -> int:
+    from .mcp_proxy import _settings
     from .mcp_proxy import main as mcp_main
+    if a.url:
+        from .mcp_http import serve
+        scenario, log, slow = _settings()
+        try:
+            return serve(a.url, a.port, a.scenario or scenario, log, slow)
+        except (ValueError, OSError) as e:
+            print(f"chaosllm mcp: {e}", file=sys.stderr)
+            return 2
     server = list(a.server)
     if server and server[0] == "--":
         server = server[1:]
@@ -438,7 +447,8 @@ def cmd_verify(a: argparse.Namespace) -> int:
     try:
         after_rep = run_command(a.app, names.split(","), timeout=a.timeout, cwd=a.cwd, shell=a.shell,
                                 expect_output=a.expect, env=a.env, tools=a.tool or same.get("tools"),
-                                search=a.search or same.get("search"), replay=a.replay or same.get("replay"))
+                                search=a.search or same.get("search"), mcp=a.mcp or same.get("mcp"),
+                                replay=a.replay or same.get("replay"))
     except (ValueError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

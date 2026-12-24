@@ -14,6 +14,8 @@ def _tool_options(sp: argparse.ArgumentParser) -> None:
                          "e.g. --tool WEATHER_URL=https://api.example.com; repeatable")
     sp.add_argument("--search", action="append", default=[], metavar="NAME=URL",
                     help="the same for a document search or vector database, e.g. --search QDRANT_URL=http://localhost:6333")
+    sp.add_argument("--mcp", action="append", default=[], metavar="NAME=URL",
+                    help="the same for an MCP server behind a web address, e.g. --mcp WEATHER_MCP_URL=http://localhost:8000/mcp")
 
 
 def _proxy_options(sp: argparse.ArgumentParser) -> None:
@@ -87,6 +89,8 @@ def _add_mcp(sub) -> None:
     mc = sub.add_parser("mcp", help="wrap an MCP server so ChaosLLM can break its tool calls",
                         description="Start your MCP server through ChaosLLM: chaosllm mcp -- python my_server.py. "
                                     "It passes everything through until 'chaosllm run' turns on an MCP scenario.")
+    mc.add_argument("--url", help="the address of an MCP server over HTTP, instead of a command")
+    mc.add_argument("--port", type=int, default=0, help="with --url: the local port (default: a free one)")
     mc.add_argument("--scenario", help="force one MCP scenario by hand (normally set by 'chaosllm run')")
     mc.add_argument("server", nargs=argparse.REMAINDER, help="your MCP server command, after --")
 

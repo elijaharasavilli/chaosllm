@@ -5,8 +5,13 @@ everything through until `chaosllm run` turns on an MCP scenario, so it is safe 
 The model calls reuse the hardened call_model from robust_agent.py.
 
 Run it under chaos:   chaosllm run "python examples/mcp_agent.py" --expect "ANSWER: \\w"
+
+The same agent can use a server behind a web address. Then ChaosLLM needs no change in the agent at all:
+    python examples/mcp_weather_server.py 8000
+    chaosllm run "python examples/mcp_agent.py" --expect "ANSWER: \\w" --mcp WEATHER_MCP_URL=http://127.0.0.1:8000/mcp
 """
 import json
+import os
 import sys
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -14,6 +19,7 @@ from pathlib import Path
 import anyio
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -41,7 +47,9 @@ class Tools:
 
     async def start(self) -> None:
         self.stack = AsyncExitStack()
-        read, write = await self.stack.enter_async_context(stdio_client(SERVER))
+        url = os.environ.get("WEATHER_MCP_URL")
+        transport = streamable_http_client(url) if url else stdio_client(SERVER)
+        read, write = await self.stack.enter_async_context(transport)
         self.session = await self.stack.enter_async_context(ClientSession(read, write))
         await self.session.initialize()
         await self.refresh()
@@ -129,9 +137,22 @@ async def run(question: str) -> str:
         await tools.close()
 
 
+def ask(question: str) -> str:
+    """Over HTTP a dead server cancels everything that used the connection, so the run starts again, once."""
+    for last_try in (False, True):
+        try:
+            return anyio.run(run, question)
+        except (llm.AgentError, KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:  # a group of errors, or a cancelled run                [mcp_server_crash over HTTP]
+            if last_try:
+                raise llm.AgentError("The tool server stopped working. Please try again later.") from None
+    raise AssertionError("not reached")
+
+
 if __name__ == "__main__":
     try:
-        print("ANSWER:", anyio.run(run, "What is the weather in Pune?"))
+        print("ANSWER:", ask("What is the weather in Pune?"))
     except llm.AgentError as e:
         print(f"Sorry: {e}", file=sys.stderr)
         sys.exit(1)

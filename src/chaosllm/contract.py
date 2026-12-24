@@ -44,6 +44,7 @@ class Contract:
     env: list[str] = field(default_factory=list)
     tools: list[str] = field(default_factory=list)
     search: list[str] = field(default_factory=list)
+    mcp: list[str] = field(default_factory=list)
     replay: str | None = None
     shell: bool = False
     min_score: float = 0.0
@@ -139,7 +140,7 @@ def parse(text: str) -> Contract:
                             f"{getattr(e, 'problem', None) or e}") from None
     if not isinstance(data, dict):
         raise ContractError("the file is empty; it needs at least 'app: python agent.py'")
-    _keys(data, ["version", "app", "expect", "timeout", "scenarios", "env", "tools", "search", "replay", "shell",
+    _keys(data, ["version", "app", "expect", "timeout", "scenarios", "env", "tools", "search", "mcp", "replay", "shell",
                  "rules"], "")
     if data.get("version", 1) != 1:
         raise ContractError(f"version {data['version']} is not known; this ChaosLLM reads version 1")
@@ -156,6 +157,7 @@ def parse(text: str) -> Contract:
         app=data["app"].strip(), expect=data.get("expect"), timeout=_number(data, "timeout", 60, 0.1),
         scenarios=scenarios, env=[f"{k}={v}" for k, v in _map(data.get("env"), "env").items()],
         tools=_pairs(data.get("tools"), "tools"), search=_pairs(data.get("search"), "search"),
+        mcp=_pairs(data.get("mcp"), "mcp"),
         replay=data.get("replay"), shell=data.get("shell") is True,
         min_score=_number(rules, "min_score", 0, 0, 100),
         must_pass=_names(rules.get("must_pass"), "must_pass", list(SCENARIOS)),
@@ -243,6 +245,8 @@ scenarios: all       # all, quick, or a list (see: chaosllm list)
 #   WEATHER_URL: https://api.example.com
 # search:
 #   QDRANT_URL: http://localhost:6333
+# mcp:                # MCP servers behind a web address
+#   WEATHER_MCP_URL: http://localhost:8000/mcp
 
 # Answer from a recording of a real run (make it with: chaosllm record "..." -o agent.recording.json)
 # replay: agent.recording.json

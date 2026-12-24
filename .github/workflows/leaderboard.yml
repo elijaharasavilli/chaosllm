@@ -1,0 +1,32 @@
+name: Leaderboard
+# Every Monday the newest version of 7 agent frameworks is crashed again, and the results page is updated.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: leaderboard
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - run: python case-studies/leaderboard.py
+      - name: Save the results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/site/leaderboard.json case-studies/frameworks
+          git diff --cached --quiet && exit 0
+          git commit -m "Leaderboard: new results"
+          git pull --rebase
+          git push
